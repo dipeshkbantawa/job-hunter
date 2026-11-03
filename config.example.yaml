@@ -94,6 +94,11 @@ watch:                         # `hunter watch`: notifies about new notices on e
       pages:
         - https://www.collegenp.com/vacancy
       match: nepal.telecom
+    - name: e& (etisalat)
+      oracle_url: https://peoplehub.eand.com
+      oracle_site: CX_1
+      match: network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|\bnoc\b|\bsoc\b|administrator|engineer|microsoft|incident
+      exclude: UAE nationals|graduate|internship|\bintern\b|nafis
     - name: SDOC
       pages:
         - https://sdoc.gov.np/vacancies

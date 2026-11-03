@@ -5,7 +5,8 @@ entry can have `pages` that are always read, and `url_templates` that are tried 
 Nepali fiscal year (`{fy}` = 2083-84, `{fy_long}` = 2083-2084), since the post for a new year doesn't exist until it
 is published. Addresses can change between years ({fy_compact} = 208384 is also available), so also list a page that
 links to each year's post and set `follow: true` to read the linked posts. The first run only records what is there.
-After that, anything new triggers a notification.
+After that, anything new triggers a notification. For an Oracle careers portal (`oracle_url`, `oracle_site`), it lists
+the jobs through the portal's public API and keeps those whose titles fit `match`.
 
 It sees that a notice appeared, not its deadline: those are usually inside scanned PDFs, so open the notice to check.
 """
@@ -27,6 +28,7 @@ NUXT_FILE = re.compile(r'title:"([^"]{1,300})",file:"(https?://[^"]+?\.pdf)"', r
 ANCHOR = re.compile(r"<a\b[^>]*?href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.I | re.S)
 DEFAULT_MATCH = r"vacanc|recruit|दरखास्त|रिक्त|पदपूर्ति|विज्ञापन"
 DEFAULT_EXCLUDE = r"promotion|बढुवा|result|syllabus|interview|applicants"
+ORACLE_PAGE, ORACLE_MAX = 25, 1000
 TOAST_APP = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 TOAST_SCRIPT = r"""
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -81,6 +83,25 @@ def _page_title(page: str, url: str) -> str:
     return _clean(m.group(1)) if m else urlparse(url).path.rsplit("/", 1)[-1]
 
 
+def oracle_jobs(base: str, site: str) -> dict:
+    """{job page url: 'title (location)'} for every job on an Oracle Recruiting careers site."""
+    jobs, offset = {}, 0
+    while True:
+        r = requests.get(f"{base}/hcmRestApi/resources/latest/recruitingCEJobRequisitions",
+                         params={"onlyData": "true", "expand": "requisitionList",
+                                 "finder": f"findReqs;siteNumber={site},limit={ORACLE_PAGE},offset={offset},sortBy=POSTING_DATES_DESC"},
+                         headers={**BROWSER_UA, "Accept": "application/json"}, timeout=TIMEOUT)
+        r.raise_for_status()
+        items = r.json().get("items") or []
+        listed = (items[0].get("requisitionList") or []) if items else []
+        for job in listed:
+            jobs[f"{base}/hcmUI/CandidateExperience/en/sites/{site}/job/{job['Id']}"] = (
+                f"{job.get('Title', '')} ({job.get('PrimaryLocation', '')})")
+        offset += ORACLE_PAGE
+        if len(listed) < ORACLE_PAGE or offset >= ORACLE_MAX:
+            return jobs
+
+
 def scan_entry(entry: dict, today=None) -> tuple:
     """Returns ({url: title}, failures). A template address that isn't there yet is normal, not a failure."""
     match, exclude = entry.get("match", DEFAULT_MATCH), entry.get("exclude", DEFAULT_EXCLUDE)
@@ -88,6 +109,13 @@ def scan_entry(entry: dict, today=None) -> tuple:
     guesses = [fill_template(t, y) for t in entry.get("url_templates") or [] for y in fiscal_years(today)]
     pages = list(entry.get("pages") or [])
     read = set()
+    if entry.get("oracle_url"):
+        try:
+            jobs = oracle_jobs(entry["oracle_url"].rstrip("/"), entry.get("oracle_site", "CX_1"))
+            found.update({url: title for url, title in jobs.items()
+                          if re.search(match, title, re.I) and not re.search(exclude, title, re.I)})
+        except (requests.RequestException, ValueError, KeyError) as e:
+            failures.append(f"{entry['oracle_url']}: {e}")
 
     def read_page(url, must_exist):
         read.add(_same_form(url))
@@ -166,7 +194,7 @@ def run(cfg: dict, notify: bool = True) -> int:
         for failure in failures:
             print(f"  ! {name}: {failure}", file=sys.stderr)
         known = state.get(name)
-        if known is None and (failures or not found):
+        if known is None and failures:
             print(f"{name}: could not read the first time; nothing recorded")  # never baseline a failed read
             continue
         first_run = known is None
