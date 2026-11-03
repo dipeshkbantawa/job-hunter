@@ -5,6 +5,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- Dashboard: a Career sites tab listing employers you follow and your job sites, with links and how each is checked.
+- `search` reads Oracle careers portals in `company_careers`, starting with e&, so matching jobs reach the tracker.
 - `hunter watch` can list jobs from Oracle careers portals, and watches e& (etisalat) for roles with matching titles.
 - `hunter update-cv --site <name>`: open one career site instead of going through them all.
 - `hunter profile-kit`: a page with copy buttons for your profile details on any career site, built from `cv.yaml`.

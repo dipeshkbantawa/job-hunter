@@ -100,7 +100,29 @@ def _data(cfg, tracker):
     regions = [region(n)["label"] for n in (cfg["search"].get("regions") or ["Remote"])]
     return {"version": __version__, "jobs": jobs, "funnel": f, "statuses": STATUSES, "active": ACTIVE, "regions": regions,
             "master_ats": _ats_check(master)[0] if master else None,
-            "cv_skill_groups": list((_load_master(root).get("skills") or {})), "profile_gaps": _profile_gaps(root)}
+            "sites": _career_sites(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})), "profile_gaps": _profile_gaps(root)}
+
+
+def _career_sites(cfg) -> list:
+    """Employer pages and job sites for the dashboard's Career sites tab."""
+    watched = (cfg.get("watch") or {}).get("employers") or []
+    watched_urls = {u for e in watched for u in e.get("pages") or []}
+    watched_portals = {e.get("oracle_url") for e in watched if e.get("oracle_url")}
+    sites = []
+    for key, pages in (cfg.get("company_careers") or {}).items():
+        for page in pages or []:
+            alerts = page["url"] in watched_urls or page.get("oracle_url") in watched_portals
+            sites.append({"name": page["name"], "url": page["url"], "kind": "Employer", "region": region(key)["label"],
+                          "searched": bool(page.get("oracle_url")) or alerts, "alerts": alerts})
+    known = {s["url"] for s in sites}
+    for entry in watched:
+        for url in entry.get("pages") or []:
+            if url not in known:
+                sites.append({"name": entry["name"], "url": url, "kind": "Employer", "region": "",
+                              "searched": False, "alerts": True})
+    sites += [{"name": s["name"], "url": s["url"], "kind": "Job site", "region": "", "searched": False, "alerts": False}
+              for s in cfg.get("career_sites") or []]
+    return sites
 
 
 def _load_master(root: Path) -> dict:

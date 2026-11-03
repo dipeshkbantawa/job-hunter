@@ -41,6 +41,7 @@ search:
     - security clearance
     - must reside in the US
     - "W2 only"
+    - UAE nationals only
   regions:                     # your priority order. Jobs outside these are dropped.
     - Remote                   # remote open worldwide / APAC / Asia (not "Remote - USA only")
     - Australia
@@ -109,6 +110,10 @@ blacklist:                     # companies you won't apply to (skipped by search
 
 company_careers:               # employers to watch: scanned by `search` and shown under their region in the digest
   Dubai:
+    - name: e& (etisalat)
+      url: https://peoplehub.eand.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs
+      oracle_url: https://peoplehub.eand.com   # search reads this portal's job list
+      oracle_site: CX_1
     - name: du
       url: https://www.du.ae/about-us/careers
   Nepal:

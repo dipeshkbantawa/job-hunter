@@ -14,6 +14,7 @@ import requests
 from .jd import BROWSER_UA, _browser_html, fetch
 from .matcher import relevant
 from .sources import TIMEOUT, Job
+from .watch import oracle_jobs
 
 MAX_POSTINGS_PER_PAGE = 30
 ANCHOR = re.compile(r"<a\b[^>]*?href=[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.I | re.S)
@@ -64,12 +65,31 @@ def scan(name: str, url: str, region: str, keywords: list, channel: str = "", kn
     return jobs
 
 
+def scan_oracle(page: dict, region: str, keywords: list, channel: str = "", known=lambda _id: False) -> list:
+    """Jobs from an Oracle careers portal whose titles fit your keywords, with their job descriptions."""
+    jobs = []
+    try:
+        listed = oracle_jobs(page["oracle_url"].rstrip("/"), page.get("oracle_site", "CX_1"))
+    except (requests.RequestException, ValueError, KeyError) as e:
+        print(f"  ! careers/{page['name']}: {e}", file=sys.stderr)
+        return jobs
+    for link, (title, place) in listed.items():
+        place = place or region
+        if known(Job("careers", "", "", link).id) or not relevant(Job("careers", title, "", link), keywords):
+            continue
+        p = fetch(link, channel)
+        if p.live != "closed":
+            jobs.append(Job("careers", title, page["name"], link, place, p.posted, [], p.text, "remote" in place.lower()))
+    return jobs
+
+
 def scan_all(cfg: dict, keywords: list, known=lambda _id: False) -> list:
     channel = (cfg.get("browser") or {}).get("channel", "")
     jobs = []
     for region, pages in (cfg.get("company_careers") or {}).items():
         for page in pages or []:
-            found = scan(page["name"], page["url"], region, keywords, channel, known)
+            found = (scan_oracle(page, region, keywords, channel, known) if page.get("oracle_url")
+                     else scan(page["name"], page["url"], region, keywords, channel, known))
             print(f"  {'careers':<15} {page['name'][:30]:<30} {len(found)} new")
             jobs += found
     return jobs

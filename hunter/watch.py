@@ -84,7 +84,7 @@ def _page_title(page: str, url: str) -> str:
 
 
 def oracle_jobs(base: str, site: str) -> dict:
-    """{job page url: 'title (location)'} for every job on an Oracle Recruiting careers site."""
+    """{job page url: (title, location)} for every job on an Oracle Recruiting careers site."""
     jobs, offset = {}, 0
     while True:
         r = requests.get(f"{base}/hcmRestApi/resources/latest/recruitingCEJobRequisitions",
@@ -96,7 +96,7 @@ def oracle_jobs(base: str, site: str) -> dict:
         listed = (items[0].get("requisitionList") or []) if items else []
         for job in listed:
             jobs[f"{base}/hcmUI/CandidateExperience/en/sites/{site}/job/{job['Id']}"] = (
-                f"{job.get('Title', '')} ({job.get('PrimaryLocation', '')})")
+                job.get("Title", ""), job.get("PrimaryLocation", ""))
         offset += ORACLE_PAGE
         if len(listed) < ORACLE_PAGE or offset >= ORACLE_MAX:
             return jobs
@@ -112,7 +112,7 @@ def scan_entry(entry: dict, today=None) -> tuple:
     if entry.get("oracle_url"):
         try:
             jobs = oracle_jobs(entry["oracle_url"].rstrip("/"), entry.get("oracle_site", "CX_1"))
-            found.update({url: title for url, title in jobs.items()
+            found.update({url: f"{title} ({place})" for url, (title, place) in jobs.items()
                           if re.search(match, title, re.I) and not re.search(exclude, title, re.I)})
         except (requests.RequestException, ValueError, KeyError) as e:
             failures.append(f"{entry['oracle_url']}: {e}")
