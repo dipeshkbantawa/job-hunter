@@ -5,6 +5,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- `hunter update-cv --site <name>`: open one career site instead of going through them all.
 - `hunter profile-kit`: a page with copy buttons for your profile details on any career site, built from `cv.yaml`.
 - `hunter update-cv` can fill the open profile form with basic details or one experience, qualification or certificate
   from `cv.yaml`. It doesn't save, and doesn't autofill on LinkedIn, Indeed or Glassdoor.

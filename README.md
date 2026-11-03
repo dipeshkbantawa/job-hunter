@@ -87,6 +87,7 @@ python -m hunter stats                   # funnel + by region / source
 python -m hunter cv build                # rebuild your master CV PDF
 python -m hunter cv-check --job 62f55eab # ATS + keyword match for one job
 python -m hunter update-cv               # attach the new CV and fill profile sections on each career site
+python -m hunter update-cv --site dubizzle   # just one site
 python -m hunter profile-kit             # page with copy buttons for your profile details
 python -m hunter digest                  # rebuild the HTML page without fetching
 python -m hunter watch                   # new notices on employers' vacancy pages (--test-notify to try it)

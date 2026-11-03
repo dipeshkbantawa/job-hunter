@@ -213,7 +213,7 @@ def cmd_apply(cfg, tracker, args):
 
 def cmd_update_cv(cfg, tracker, args):
     from .browser import update_cv_sites
-    update_cv_sites(cfg, file_from(cfg, args.file or cfg["profile"].get("resume")))
+    update_cv_sites(cfg, file_from(cfg, args.file or cfg["profile"].get("resume")), args.site)
 
 
 def cmd_profile_kit(cfg, tracker, args):
@@ -580,6 +580,7 @@ def main():
 
     p = sub.add_parser("update-cv", help="attach your latest CV on each career site")
     p.add_argument("--file", help="CV file (defaults to profile.resume)")
+    p.add_argument("--site", default="", help="only sites whose name contains this, such as dubizzle")
     p.set_defaults(fn=cmd_update_cv)
 
     p = sub.add_parser("profile-kit", help="page with copy buttons for your profile details on any career site")

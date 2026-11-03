@@ -322,12 +322,17 @@ def apply_queue(cfg, rows, tracker, resume: Path, cover: Path = None, job_dir=No
         ctx.close()
 
 
-def update_cv_sites(cfg, resume: Path):
+def update_cv_sites(cfg, resume: Path, site: str = ""):
     """Open each career site's profile/resume page and attach the latest CV for you to save."""
     from playwright.sync_api import sync_playwright
     sites = cfg.get("career_sites") or []
     if not sites:
         raise SystemExit("No career_sites in config.yaml")
+    if site:
+        wanted = [s for s in sites if site.lower() in s["name"].lower()]
+        if not wanted:
+            raise SystemExit(f"No career site matches '{site}'. Sites: " + ", ".join(s["name"] for s in sites))
+        sites = wanted
     cv_path = cfg["_root"] / "cv.yaml"
     entries = profilekit.sections(profilekit.cvbuild.load(cv_path)) if cv_path.is_file() else []
     details = profilekit.basics(cfg)
