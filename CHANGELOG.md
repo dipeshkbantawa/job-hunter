@@ -5,6 +5,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- `hunter profile-kit`: a page with copy buttons for your profile details on any career site, built from `cv.yaml`.
+- `hunter update-cv` can fill the open profile form with basic details or one experience, qualification or certificate
+  from `cv.yaml`. It doesn't save, and doesn't autofill on LinkedIn, Indeed or Glassdoor.
 - Dashboard: an "Add to CV" button on each skill gap. After you confirm you really have the skill, it goes into the
   master `cv.yaml` and the master PDF is rebuilt. Backups are kept in `data/cv-backups/`.
 - Dubizzle: job search links in the Dubai / UAE section, and its job profile in the career sites list.
@@ -31,6 +34,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Evaluation reports start with a match summary: match %, ATS keyword %, strengths, weaknesses, improvement tips.
 
 ### Changed
+- Autofill uses your name, contact details and current job from `cv.yaml` instead of older values in `config.yaml`.
 - `apply` no longer autofills on LinkedIn, Indeed or Glassdoor, whose terms forbid automation: those forms are filled by hand.
 - Autofill no longer puts contact details into long-question text boxes.
 

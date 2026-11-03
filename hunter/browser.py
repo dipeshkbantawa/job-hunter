@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import profilekit
+
 FIELD_RULES = [  # first match wins, so specific rules come before generic ones
     ("first_name", r"first.?name|given.?name|\bfname\b"),
     ("last_name", r"last.?name|family.?name|surname|\blname\b"),
@@ -158,6 +160,93 @@ def autofill(page, profile: dict, resume: Path = None, cover: Path = None, answe
     return filled
 
 
+ENTRY_RULES = {  # first match wins
+    "experience": [("start", r"start|\bfrom\b"), ("end", r"\bend|\bto\b|until"), ("title", r"title|designation|position|\brole\b"),
+                   ("company", r"company|employer|organi[sz]ation"), ("location", r"location|city")],
+    "education": [("start", r"start|\bfrom\b"), ("end", r"\bend|\bto\b|until|graduat|completion|passing"),
+                  ("degree", r"degree|qualification|course|program"), ("school", r"school|university|institut|college")],
+    "certification": [("name", r"certif|licen[cs]e|name|title")],
+}
+MONTHS = "january february march april may june july august september october november december".split()
+DATE = re.compile(r"([A-Za-z]{3,})\.?\s+(\d{4})")
+
+
+def _date_value(text: str, kind: str, desc: str):
+    """'May 2025' in the shape this field wants, or None if there's no date to give (such as 'Present')."""
+    m = DATE.fullmatch(text.strip())
+    if not m:
+        return None
+    number = next((i + 1 for i, name in enumerate(MONTHS) if name.startswith(m[1].lower()[:3])), None)
+    if not number:
+        return None
+    if kind == "date":
+        return f"{m[2]}-{number:02d}-01"
+    if kind == "month":
+        return f"{m[2]}-{number:02d}"
+    if re.search(r"month", desc):
+        return MONTHS[number - 1].capitalize()
+    if re.search(r"year", desc):
+        return m[2]
+    return text.strip()
+
+
+def _choose(el, value: str) -> bool:
+    """Pick the option of a dropdown whose text is the value, or starts with it (for 'Jan' against 'January')."""
+    want = value.lower()
+    for text in el.evaluate("e => [...e.options].map(o => o.text.trim())"):
+        if text and (text.lower() == want or (len(text) >= 3 and want.startswith(text.lower()))):
+            el.select_option(label=text)
+            return True
+    return False
+
+
+def fill_entry(page, entry: dict) -> list:
+    """Fill the open Add/Edit form with one profile entry. Empty fields only; never saves. Returns the fields filled."""
+    fields, filled = entry["fields"], []
+    rules = ENTRY_RULES[entry["kind"]]
+    current = str(fields.get("end", "")).lower() in ("present", "current", "now")
+    for frame in page.frames:
+        try:
+            elements = frame.locator("input, textarea, select").all()
+        except Exception:
+            continue
+        for el in elements:
+            try:
+                tag = el.evaluate("e => e.tagName")
+                kind = (el.get_attribute("type") or "text").lower()
+                if not el.is_visible() or not el.is_enabled():
+                    continue
+                desc = el.evaluate(DESCRIBE_JS) + " " + el.evaluate(LABEL_JS).lower()
+                if kind == "checkbox":
+                    if current and re.search(r"current|present|still|ongoing", desc) and not el.is_checked():
+                        el.check()
+                        filled.append("still working here")
+                    continue
+                if kind in ("hidden", "submit", "button", "radio", "file", "search", "password") or el.input_value():
+                    continue
+                if tag == "TEXTAREA":
+                    if fields.get("description"):
+                        el.fill(fields["description"])
+                        filled.append("description")
+                    continue
+                key = next((k for k, rx in rules if re.search(rx, desc) and k not in filled), None)
+                if not key or not fields.get(key):
+                    continue
+                value = _date_value(fields[key], kind, desc) if key in ("start", "end") else fields[key]
+                if not value:
+                    continue
+                if tag == "SELECT":
+                    if not _choose(el, value):
+                        continue
+                else:
+                    el.fill(value)
+                if key not in ("start", "end") or not re.search(r"month", desc):
+                    filled.append(key)  # a date split into month and year still needs its year field
+            except Exception:
+                continue
+    return filled
+
+
 def _context(p, cfg):
     opts = cfg.get("browser") or {}
     profile_dir = cfg["_root"] / "data" / "browser-profile"
@@ -174,7 +263,7 @@ def _active_page(ctx):
 
 def apply_queue(cfg, rows, tracker, resume: Path, cover: Path = None, job_dir=None, daily_limit: int = 0):
     from playwright.sync_api import sync_playwright
-    profile = cfg.get("profile") or {}
+    profile = profilekit.basics(cfg)
     with sync_playwright() as p:
         ctx = _context(p, cfg)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -239,6 +328,13 @@ def update_cv_sites(cfg, resume: Path):
     sites = cfg.get("career_sites") or []
     if not sites:
         raise SystemExit("No career_sites in config.yaml")
+    cv_path = cfg["_root"] / "cv.yaml"
+    entries = profilekit.sections(profilekit.cvbuild.load(cv_path)) if cv_path.is_file() else []
+    details = profilekit.basics(cfg)
+
+    def show_entries():
+        for i, e in enumerate(entries, 1):
+            print(f"     {i:>2}. {e['kind']}: {e['label'][:70]}")
     with sync_playwright() as p:
         ctx = _context(p, cfg)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -248,10 +344,28 @@ def update_cv_sites(cfg, resume: Path):
                 page.goto(site["url"], wait_until="domcontentloaded", timeout=60000)
             except Exception as e:
                 print(f"   ! could not open: {e}")
-            print("   Log in if asked (first time only), open the resume/CV upload section.")
+            print("   Log in if asked (first time only), then open the section you want to update.")
             while True:
-                choice = input("   [Enter]=attach CV to upload field  n=next site  q=quit > ").strip().lower()
-                if choice == "":
+                choice = input("   [Enter]=attach CV  b=basic details  l=list sections  1,2..=fill that section  n=next site  q=quit > ").strip().lower()
+                if choice == "l":
+                    show_entries()
+                elif choice == "b" or choice.isdigit():
+                    current = _active_page(ctx)
+                    if hand_only(current.url):
+                        print("   LinkedIn, Indeed and Glassdoor don't allow automation: copy from `hunter profile-kit` instead.")
+                    elif choice == "b":
+                        print(f"   filled {autofill(current, details)} field(s). Check them and click the site's Save button yourself.")
+                    elif not 1 <= int(choice) <= len(entries):
+                        print("   No section with that number; press l to list them.")
+                    else:
+                        done = fill_entry(current, entries[int(choice) - 1])
+                        print(f"   filled: {', '.join(done) or 'nothing. Click the Add or Edit button on the site first'}.")
+                        empty = unfilled(current)
+                        if empty:
+                            print("   Still empty (dropdowns and date pickers vary by site):\n     - " + "\n     - ".join(empty[:12]))
+                        if done:
+                            print("   Check it and click the site's Save button yourself.")
+                elif choice == "":
                     n = 0
                     for frame in _active_page(ctx).frames:
                         for el in frame.locator("input[type=file]").all():

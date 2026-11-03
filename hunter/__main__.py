@@ -4,7 +4,8 @@
     python -m hunter list              # best unapplied matches
     python -m hunter links --region Australia   # LinkedIn / Indeed / Google / Seek ... searches
     python -m hunter apply --top 10    # walk through top matches in a browser with autofill
-    python -m hunter update-cv         # attach your latest CV on each career site
+    python -m hunter update-cv         # attach your latest CV and fill profile sections on each career site
+    python -m hunter profile-kit       # page with copy buttons for your profile details
     python -m hunter cv-check          # ATS-friendliness + keyword match vs your jobs
     python -m hunter mark <id> applied
     python -m hunter add <url>         # a job you found yourself (LinkedIn: add --text-file jd.txt)
@@ -213,6 +214,11 @@ def cmd_apply(cfg, tracker, args):
 def cmd_update_cv(cfg, tracker, args):
     from .browser import update_cv_sites
     update_cv_sites(cfg, file_from(cfg, args.file or cfg["profile"].get("resume")))
+
+
+def cmd_profile_kit(cfg, tracker, args):
+    from . import profilekit
+    print(f"Profile kit: {profilekit.write_kit(cfg, not args.no_open)}")
 
 
 def cmd_cv_check(cfg, tracker, args):
@@ -575,6 +581,10 @@ def main():
     p = sub.add_parser("update-cv", help="attach your latest CV on each career site")
     p.add_argument("--file", help="CV file (defaults to profile.resume)")
     p.set_defaults(fn=cmd_update_cv)
+
+    p = sub.add_parser("profile-kit", help="page with copy buttons for your profile details on any career site")
+    p.add_argument("--no-open", action="store_true", help="don't open the page")
+    p.set_defaults(fn=cmd_profile_kit)
 
     p = sub.add_parser("cv-check", help="check your CV is ATS friendly + keyword match vs your jobs")
     p.add_argument("--file", help="CV file (defaults to profile.resume)")

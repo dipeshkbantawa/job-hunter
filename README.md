@@ -35,7 +35,7 @@ search / inbox / add  ->  live check  ->  evaluate (1-5)  ->  tailor CV + cover 
 | **stats** | Shows the funnel (evaluated, applied, responded, interview, offer) with response rates, plus applications by region and source. |
 | **digest** | `data/digest.html`: your CV and its ATS score, your pipeline, visa jobs, and one section per region with LinkedIn, Indeed, Seek, Bayt, Naukrigulf, GulfTalent, Dubizzle and other search links. |
 | **dashboard** | Live tracker at `http://127.0.0.1:8765`, modelled on career-ops' dashboard: funnel numbers, tabs (Pipeline, New matches, Follow-ups due, Closed, All), search, region and visa filters, sorting, and a side panel with the evaluation report, job ad, CV and cover letter PDFs, the next step, and a status changer (same as `hunter mark`). The Skill gaps tab has an **Add to CV** button: confirm you really have the skill, and it goes into `cv.yaml` and rebuilds your master PDF (backups in `data/cv-backups/`). Keys: `/` search, `j`/`k` move, `o` open posting, `r` reload. Local only; stop it with Ctrl+C. |
-| **cv-check / update-cv** | `cv-check` gives the ATS score and keyword gaps against your jobs. `update-cv` attaches the newest CV on each career site; you click Save. |
+| **cv-check / update-cv** | `cv-check` gives the ATS score and keyword gaps against your jobs. `update-cv` attaches the newest CV on each career site and can fill the open form with your basic details or one experience, qualification or certificate; you click Save. `profile-kit` is a page with copy buttons for anything it can't fill. |
 
 ### What it will not do
 - **Submit an application or send a message.** It drafts and fills; you press Submit and Send.
@@ -86,7 +86,8 @@ python -m hunter followups               # who to nudge; --done <id> after you s
 python -m hunter stats                   # funnel + by region / source
 python -m hunter cv build                # rebuild your master CV PDF
 python -m hunter cv-check --job 62f55eab # ATS + keyword match for one job
-python -m hunter update-cv               # attach the new CV on each career site
+python -m hunter update-cv               # attach the new CV and fill profile sections on each career site
+python -m hunter profile-kit             # page with copy buttons for your profile details
 python -m hunter digest                  # rebuild the HTML page without fetching
 python -m hunter watch                   # new notices on employers' vacancy pages (--test-notify to try it)
 python -m hunter dashboard               # live dashboard in your browser (Ctrl+C to stop)
