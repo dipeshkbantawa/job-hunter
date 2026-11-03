@@ -95,6 +95,11 @@ watch:                         # `hunter watch`: notifies about new notices on e
       pages:
         - https://www.collegenp.com/vacancy
       match: nepal.telecom
+    - name: du
+      oracle_url: https://fa-ewnx-saasfaprod1.fa.ocs.oraclecloud.com
+      oracle_site: CX_1001
+      match: network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|technician|\bnoc\b|\bsoc\b|administrator|engineer|microsoft|incident|service desk
+      exclude: UAE national|graduate|internship|\bintern\b
     - name: e& (etisalat)
       oracle_url: https://peoplehub.eand.com
       oracle_site: CX_1
@@ -115,7 +120,9 @@ company_careers:               # employers to watch: scanned by `search` and sho
       oracle_url: https://peoplehub.eand.com   # search reads this portal's job list
       oracle_site: CX_1
     - name: du
-      url: https://www.du.ae/about-us/careers
+      url: https://fa-ewnx-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/jobs
+      oracle_url: https://fa-ewnx-saasfaprod1.fa.ocs.oraclecloud.com
+      oracle_site: CX_1001
   Nepal:
     - name: SDOC (Government of Nepal software office)
       url: https://sdoc.gov.np/vacancies
