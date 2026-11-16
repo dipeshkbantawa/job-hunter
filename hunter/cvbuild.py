@@ -56,7 +56,18 @@ def _contact(d) -> str:
     return " | ".join(html.escape(str(p)) for p in parts if p)
 
 
+def check_text(d: dict):
+    """Every bullet must be plain text. An unquoted ': ' turns a YAML line into a mapping, which would print as {...}."""
+    for section in ("experience", "projects"):
+        for item in d.get(section) or []:
+            for bullet in item.get("bullets") or []:
+                if not isinstance(bullet, str):
+                    raise ValueError(f"A bullet under {item.get('title') or item.get('name')} isn't plain text: "
+                                     f"{str(bullet)[:70]}... Put the whole line in double quotes in the CV file.")
+
+
 def render_cv(d: dict) -> str:
+    check_text(d)
     out = [f"<h1>{_md(d['name'])}</h1>"]
     if d.get("headline"):
         out.append(f"<div class=headline>{_md(d['headline'])}</div>")

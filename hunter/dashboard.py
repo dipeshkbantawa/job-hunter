@@ -126,18 +126,26 @@ def _career_sites(cfg) -> list:
 
 
 def add_job(cfg, tracker, body: dict) -> dict:
-    """Add a job from a pasted link, with pasted ad text when the page can't be read (LinkedIn)."""
+    """Add a job from its link, or from a pasted title and description when the site can't be read."""
+    import hashlib
     from .__main__ import _add_posting, channel
     from .jd import Posting, fetch
-    url = str(body.get("url") or "").strip()
-    text = str(body.get("text") or "").strip()
-    if not re.match(r"https?://", url):
-        raise ValueError("Paste the job's full link, starting with https://")
-    p = fetch(url, channel(cfg))
-    if text:
-        p.text, p.live, p.reason = text, "unknown", "pasted JD"
-    p.title = str(body.get("title") or "").strip() or p.title
-    p.company = str(body.get("company") or "").strip() or p.company
+    url, text, title, company, location = (str(body.get(k) or "").strip()
+                                            for k in ("url", "text", "title", "company", "location"))
+    if url and not re.match(r"https?://", url):
+        raise ValueError("The link must start with https:// (or leave it empty and paste the job ad instead).")
+    if not url and not (text and title):
+        raise ValueError("Paste the job's link, or its title and description.")
+    if text and title:  # nothing to read from the site: use what was pasted
+        if not url:  # a stable stand-in address, so pasting the same ad again finds the same job
+            key = hashlib.sha1(f"{title}|{company}|{text[:500]}".encode()).hexdigest()[:10]
+            url = f"pasted://{re.sub(r'[^a-z0-9]+', '-', f'{company} {title}'.lower()).strip('-')[:60]}-{key}"
+        p = Posting(url, title, company, location, text, live="unknown", reason="pasted job ad")
+    else:
+        p = fetch(url, channel(cfg))
+        if text:
+            p.text, p.live, p.reason = text, "unknown", "pasted job ad"
+    p.title, p.company, p.location = title or p.title, company or p.company, location or p.location
     if p.live == "closed":
         raise ValueError(f"The posting looks closed ({p.reason}).")
     if not p.text.strip():

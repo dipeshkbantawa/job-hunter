@@ -111,7 +111,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   <span class="muted" id="stamp"></span>
   <span class="sp"></span>
   <span class="muted hide-sm"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>o</kbd> open <kbd>r</kbd> reload</span>
-  <button id="addjob" class="primary" title="Add a job from its link">Add job by link</button>
+  <button id="addjob" class="primary" title="Add a job from its link, or paste its title and description">Add job</button>
   <button id="masterOverleaf" title="Open your master CV as a new Overleaf project">Master CV in Overleaf</button>
   <button id="reload" title="Reload from the tracker (r)">Reload</button>
 </header>
@@ -231,13 +231,15 @@ async function quickTailor(j, btn) {
 }
 function openAddJob() {
   const dlg = $("skilldlg");
-  const url = el("input", {type: "text", placeholder: "https://…"});
-  const text = el("textarea", {rows: "5", placeholder: "Optional: paste the job ad here if the site needs a login (LinkedIn)"});
-  const title = el("input", {type: "text", placeholder: "Optional"}), company = el("input", {type: "text", placeholder: "Optional"});
+  const url = el("input", {type: "text", placeholder: "https://… (optional if you paste the ad below)"});
+  const text = el("textarea", {rows: "7", placeholder: "Paste the job description here when the site blocks reading (LinkedIn, logins, bot checks)"});
+  const title = el("input", {type: "text", placeholder: "Needed when you paste the description"});
+  const company = el("input", {type: "text", placeholder: "Optional"});
+  const location = el("input", {type: "text", placeholder: "City, country: sets the region and visa checks"});
   const add = el("button", {class: "primary", onclick: async () => {
     add.disabled = true; add.textContent = "Reading the ad…";
     const r = await fetch("/api/add", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-      body: JSON.stringify({url: url.value, text: text.value, title: title.value, company: company.value})});
+      body: JSON.stringify({url: url.value, text: text.value, title: title.value, company: company.value, location: location.value})});
     const out = await r.json().catch(() => ({}));
     add.disabled = false; add.textContent = "Add job";
     if (!r.ok) return toast(out.error || "Could not add it: " + r.status, 6000);
@@ -246,9 +248,10 @@ function openAddJob() {
     await load();
     toast("Added " + out.title + " @ " + out.company + ". Use Quick-tailor CV or Tailor with Claude.", 6000);
   }}, "Add job");
-  dlg.replaceChildren(el("h3", {}, "Add a job by its link"),
-    el("label", {}, "Job link", url), el("label", {}, "Job ad text", text),
-    el("label", {}, "Job title", title), el("label", {}, "Company", company),
+  dlg.replaceChildren(el("h3", {}, "Add a job"),
+    el("p", {class: "muted", style: "font-size:13px;margin:0"}, "Paste the link, or the title and description if the site can't be read."),
+    el("label", {}, "Job link", url), el("label", {}, "Job title", title), el("label", {}, "Company", company),
+    el("label", {}, "Location", location), el("label", {}, "Job description", text),
     el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
   dlg.showModal(); url.focus();
 }
@@ -534,7 +537,7 @@ function renderDetail() {
     el("div", {class: "row"}, statusChip(j.status), j.rating != null ? [el("span", {class: "muted"}, "Rating"), ratingChip(j.rating)] : null,
       ...visaChips(j),
       j.live ? el("span", {class: "chip " + (j.live === "live" ? "good" : j.live === "closed" ? "bad" : "")}, "posting " + j.live) : null),
-    el("div", {class: "row"}, el("a", {href: j.url, target: "_blank", rel: "noopener noreferrer"}, "Open posting ↗"),
+    el("div", {class: "row"}, /^https?:/.test(j.url) ? el("a", {href: j.url, target: "_blank", rel: "noopener noreferrer"}, "Open posting ↗") : el("span", {class: "muted"}, "Pasted job ad"),
       fileLink("cv", "CV PDF"), fileLink("cover", "Cover letter PDF"),
       el("button", {title: j.tailored ? "Open the tailored CV for this job in Overleaf" : "No tailored CV yet: opens your master CV",
         onclick: () => openOverleaf(j.id)}, j.tailored ? "Tailored CV in Overleaf" : "CV in Overleaf")),
