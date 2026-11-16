@@ -230,31 +230,54 @@ async function quickTailor(j, btn) {
   await load();
   toast(out.message, 6000);
 }
+// Two ways in: a job's link (read from the site), or the job ad pasted by hand for sites that block reading.
 function openAddJob() {
   const dlg = $("skilldlg");
-  const url = el("input", {type: "text", placeholder: "https://… (optional if you paste the ad below)"});
-  const text = el("textarea", {rows: "7", placeholder: "Paste the job description here when the site blocks reading (LinkedIn, logins, bot checks)"});
-  const title = el("input", {type: "text", placeholder: "Needed when you paste the description"});
+  const url = el("input", {type: "text", placeholder: "https://… link to the job posting"});
+  const pasteUrl = el("input", {type: "text", placeholder: "Optional: keeps the posting one click away"});
+  const text = el("textarea", {rows: "8", placeholder: "Paste the full job description: duties, requirements, location, visa notes"});
+  const title = el("input", {type: "text", placeholder: "e.g. IT Manager"});
   const company = el("input", {type: "text", placeholder: "Optional"});
   const location = el("input", {type: "text", placeholder: "City, country: sets the region and visa checks"});
+  let mode = "link";
+  const tabLink = el("button", {class: "tab", onclick: () => show("link")}, "Job link");
+  const tabPaste = el("button", {class: "tab", onclick: () => show("paste")}, "Paste job description");
+  const linkPane = el("div", {},
+    el("p", {class: "muted", style: "font-size:13px"}, "The job ad is read from the site. If the site blocks this, use Paste job description."),
+    el("label", {}, "Job link", url));
+  const pastePane = el("div", {},
+    el("p", {class: "muted", style: "font-size:13px"}, "For sites that block automated reading, such as LinkedIn or pages behind a login."),
+    el("label", {}, "Job title", title), el("label", {}, "Company", company), el("label", {}, "Location", location),
+    el("label", {}, "Job description", text), el("label", {}, "Job link", pasteUrl));
+  function show(m) {
+    mode = m;
+    linkPane.hidden = m !== "link"; pastePane.hidden = m !== "paste";
+    tabLink.className = "tab" + (m === "link" ? " on" : ""); tabPaste.className = "tab" + (m === "paste" ? " on" : "");
+    (m === "link" ? url : title).focus();
+  }
   const add = el("button", {class: "primary", onclick: async () => {
-    add.disabled = true; add.textContent = "Reading the ad…";
-    const r = await fetch("/api/add", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-      body: JSON.stringify({url: url.value, text: text.value, title: title.value, company: company.value, location: location.value})});
+    const body = mode === "link" ? {url: url.value}
+      : {url: pasteUrl.value, text: text.value, title: title.value, company: company.value, location: location.value};
+    if (mode === "paste" && !(title.value.trim() && text.value.trim())) return toast("Enter the job title and paste its description.", 4000);
+    add.disabled = true; add.textContent = mode === "link" ? "Reading the ad…" : "Adding…";
+    const r = await fetch("/api/add", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
     const out = await r.json().catch(() => ({}));
     add.disabled = false; add.textContent = "Add job";
-    if (!r.ok) return toast(out.error || "Could not add it: " + r.status, 6000);
+    if (!r.ok) {
+      if (mode === "link" && /read|description/i.test(out.error || "")) {  // the site blocked reading: switch to pasting
+        pasteUrl.value = url.value; show("paste");
+        return toast("That site couldn't be read. Paste the job's title and description instead.", 6000);
+      }
+      return toast(out.error || "Could not add it: " + r.status, 6000);
+    }
     dlg.close();
     tab = "all"; kpi = null; $("q").value = ""; sel = out.id;
     await load();
     toast("Added " + out.title + " @ " + out.company + ". Use Quick-tailor CV or Tailor with Claude.", 6000);
   }}, "Add job");
-  dlg.replaceChildren(el("h3", {}, "Add a job"),
-    el("p", {class: "muted", style: "font-size:13px;margin:0"}, "Paste the link, or the title and description if the site can't be read."),
-    el("label", {}, "Job link", url), el("label", {}, "Job title", title), el("label", {}, "Company", company),
-    el("label", {}, "Location", location), el("label", {}, "Job description", text),
-    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
-  dlg.showModal(); url.focus();
+  dlg.replaceChildren(el("h3", {}, "Add a job"), el("div", {class: "doctabs", style: "margin:0 0 6px"}, tabLink, tabPaste),
+    linkPane, pastePane, el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
+  dlg.showModal(); show("link");
 }
 function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove("on"), ms); }
 
