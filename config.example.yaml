@@ -42,6 +42,7 @@ search:
     - must reside in the US
     - "W2 only"
     - UAE nationals only
+    - Emiratized
   regions:                     # your priority order. Jobs outside these are dropped.
     - Remote                   # remote open worldwide / APAC / Asia (not "Remote - USA only")
     - Australia
@@ -99,12 +100,12 @@ watch:                         # `hunter watch`: notifies about new notices on e
       oracle_url: https://fa-ewnx-saasfaprod1.fa.ocs.oraclecloud.com
       oracle_site: CX_1001
       match: network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|technician|\bnoc\b|\bsoc\b|administrator|engineer|microsoft|incident|service desk
-      exclude: UAE national|graduate|internship|\bintern\b
+      exclude: UAE national|emirati|graduate|internship|\bintern\b
     - name: e& (etisalat)
       oracle_url: https://peoplehub.eand.com
       oracle_site: CX_1
       match: network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|\bnoc\b|\bsoc\b|administrator|engineer|microsoft|incident
-      exclude: UAE nationals|graduate|internship|\bintern\b|nafis
+      exclude: UAE nationals|emirati|graduate|internship|\bintern\b|nafis
     - name: SDOC
       pages:
         - https://sdoc.gov.np/vacancies

@@ -259,6 +259,10 @@ def _add_posting(cfg, tracker, p, force=False, quiet=False):
     """Put a fetched/pasted posting into the tracker (source 'manual') and save its JD."""
     from .sources import Job
     s = cfg["search"]
+    # careers portals title their pages "<job> - <Company> Careers"
+    m = re.search(r"\s+-\s+([^-]+?)(?:\s+Careers?)+\s*$", p.title or "")
+    if m:
+        p.title, p.company = p.title[:m.start()].strip(), p.company if p.company not in ("", "?") else m.group(1).strip()
     if not p.title:
         raise SystemExit("Could not read a job title; pass --title and --company (and --text-file for the JD).")
     reason = blacklisted(cfg, p.company)

@@ -125,6 +125,38 @@ def _career_sites(cfg) -> list:
     return sites
 
 
+def add_job(cfg, tracker, body: dict) -> dict:
+    """Add a job from a pasted link, with pasted ad text when the page can't be read (LinkedIn)."""
+    from .__main__ import _add_posting, channel
+    from .jd import Posting, fetch
+    url = str(body.get("url") or "").strip()
+    text = str(body.get("text") or "").strip()
+    if not re.match(r"https?://", url):
+        raise ValueError("Paste the job's full link, starting with https://")
+    p = fetch(url, channel(cfg))
+    if text:
+        p.text, p.live, p.reason = text, "unknown", "pasted JD"
+    p.title = str(body.get("title") or "").strip() or p.title
+    p.company = str(body.get("company") or "").strip() or p.company
+    if p.live == "closed":
+        raise ValueError(f"The posting looks closed ({p.reason}).")
+    if not p.text.strip():
+        raise ValueError("Couldn't read the job ad from that link. Paste the ad's text into the box and try again.")
+    try:
+        row = _add_posting(cfg, tracker, p, quiet=True)
+    except SystemExit as ex:  # the CLI's way of reporting a problem, such as a missing title or a blacklisted company
+        raise ValueError(str(ex))
+    return {"id": row["id"], "title": row["title"], "company": row["company"], "region": row["region"]}
+
+
+def quick_tailor(cfg, tracker, row) -> dict:
+    from . import quicktailor
+    from .__main__ import channel, job_dir
+    result = quicktailor.build(cfg, tracker, row, job_dir, channel(cfg))
+    return {"message": f"Quick-tailored CV ready: ATS {result['score']}/100, {result['pages']} pages. "
+                       f"{len(result['terms'])} of the ad's keywords guided the order."}
+
+
 def _load_master(root: Path) -> dict:
     return cvbuild.load(root / "cv.yaml") if (root / "cv.yaml").is_file() else {}
 
@@ -221,7 +253,7 @@ def make_handler(cfg, tracker, token):
             if not self._host_ok() or self.headers.get("X-Token") != token:
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
-            if path not in ("/api/status", "/api/cv-skill"):
+            if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -235,6 +267,16 @@ def make_handler(cfg, tracker, token):
                     return self._send(200, add_cv_skill(cfg, str(body.get("group") or ""), skill))
                 except (ValueError, OSError) as ex:
                     return self._send(400, {"error": str(ex)})
+            try:
+                if path == "/api/add":
+                    return self._send(200, add_job(cfg, tracker, body))
+                if path == "/api/tailor":
+                    row = self._row({"id": [str(body.get("id", ""))]})
+                    if not row:
+                        return self._send(400, {"error": "unknown job"})
+                    return self._send(200, quick_tailor(cfg, tracker, row))
+            except (ValueError, OSError) as ex:
+                return self._send(400, {"error": str(ex)})
             row = self._row({"id": [str(body.get("id", ""))]})
             status = body.get("status")
             if not row or status not in STATUSES:

@@ -89,6 +89,7 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog h3{margin:0 0 10px}
 dialog label{display:block;margin:10px 0;font-size:13px}
+dialog textarea{display:block;width:100%;margin-top:4px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-sizing:border-box;resize:vertical}
 dialog input[type=text],dialog select{display:block;width:100%;margin-top:4px;padding:6px 8px;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-sizing:border-box}
 dialog .confirm{display:flex;gap:8px;align-items:flex-start}
 dialog .warnbox{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 10px;font-size:13px;margin:10px 0}
@@ -110,6 +111,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   <span class="muted" id="stamp"></span>
   <span class="sp"></span>
   <span class="muted hide-sm"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>o</kbd> open <kbd>r</kbd> reload</span>
+  <button id="addjob" class="primary" title="Add a job from its link">Add job by link</button>
   <button id="masterOverleaf" title="Open your master CV as a new Overleaf project">Master CV in Overleaf</button>
   <button id="reload" title="Reload from the tracker (r)">Reload</button>
 </header>
@@ -212,6 +214,43 @@ async function openOverleaf(id) {
     el("input", {type: "hidden", name: "engine", value: "pdflatex"}));
   document.body.append(form); form.submit(); form.remove();
   toast("Opening " + (t.tailored ? "the tailored" : "your master") + " CV in Overleaf");
+}
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); toast(done, 4000); }
+  catch (e) { prompt("Copy this:", text); }
+}
+async function quickTailor(j, btn) {
+  btn.disabled = true; btn.textContent = "Tailoring…";
+  const r = await fetch("/api/tailor", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
+    body: JSON.stringify({id: j.id})});
+  const out = await r.json().catch(() => ({}));
+  btn.disabled = false; btn.textContent = "Quick-tailor CV";
+  if (!r.ok) return toast(out.error || "Could not tailor: " + r.status, 6000);
+  await load();
+  toast(out.message, 6000);
+}
+function openAddJob() {
+  const dlg = $("skilldlg");
+  const url = el("input", {type: "text", placeholder: "https://…"});
+  const text = el("textarea", {rows: "5", placeholder: "Optional: paste the job ad here if the site needs a login (LinkedIn)"});
+  const title = el("input", {type: "text", placeholder: "Optional"}), company = el("input", {type: "text", placeholder: "Optional"});
+  const add = el("button", {class: "primary", onclick: async () => {
+    add.disabled = true; add.textContent = "Reading the ad…";
+    const r = await fetch("/api/add", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
+      body: JSON.stringify({url: url.value, text: text.value, title: title.value, company: company.value})});
+    const out = await r.json().catch(() => ({}));
+    add.disabled = false; add.textContent = "Add job";
+    if (!r.ok) return toast(out.error || "Could not add it: " + r.status, 6000);
+    dlg.close();
+    tab = "all"; kpi = null; $("q").value = ""; sel = out.id;
+    await load();
+    toast("Added " + out.title + " @ " + out.company + ". Use Quick-tailor CV or Tailor with Claude.", 6000);
+  }}, "Add job");
+  dlg.replaceChildren(el("h3", {}, "Add a job by its link"),
+    el("label", {}, "Job link", url), el("label", {}, "Job ad text", text),
+    el("label", {}, "Job title", title), el("label", {}, "Company", company),
+    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
+  dlg.showModal(); url.focus();
 }
 function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove("on"), ms); }
 
@@ -499,6 +538,11 @@ function renderDetail() {
       fileLink("cv", "CV PDF"), fileLink("cover", "Cover letter PDF"),
       el("button", {title: j.tailored ? "Open the tailored CV for this job in Overleaf" : "No tailored CV yet: opens your master CV",
         onclick: () => openOverleaf(j.id)}, j.tailored ? "Tailored CV in Overleaf" : "CV in Overleaf")),
+    el("div", {class: "row"},
+      el("button", {title: "Reorder your master CV so the bullets and skills this ad asks for come first. Nothing is reworded or added.",
+        onclick: e => quickTailor(j, e.currentTarget)}, "Quick-tailor CV"),
+      el("button", {title: "Copy the command for full tailoring in Claude Code: evaluation, reworded CV and cover letter",
+        onclick: () => copyText("/job-hunter " + id8, "Copied. Paste it into Claude Code, opened in the job-hunter folder.")}, "Tailor with Claude")),
     nextStep(j) ? el("div", {class: "next"}, nextStep(j)) : null,
     el("dl", {class: "meta"},
       el("dt", {}, "ID"), el("dd", {}, el("code", {}, id8)),
@@ -568,6 +612,7 @@ $("gapcsv").onclick = () => {
   a.click(); URL.revokeObjectURL(a.href);
 };
 $("masterOverleaf").onclick = () => openOverleaf("");
+$("addjob").onclick = openAddJob;
 $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }

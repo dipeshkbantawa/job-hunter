@@ -110,6 +110,11 @@ class Tracker:
         self.db.execute("UPDATE jobs SET notes=TRIM(notes || ' | ' || ?, ' |') WHERE id=?", (note, job_id))
         self.db.commit()
 
+    def link_cv(self, job_id: str, cv_pdf: str):
+        """Attach a CV to a job without changing its status."""
+        self.db.execute("UPDATE jobs SET cv_pdf=? WHERE id=?", (cv_pdf, job_id))
+        self.db.commit()
+
     def record(self, job_id: str, rating=None, report=None, cv_pdf=None, cover_pdf=None):
         """Store an evaluation (1-5 rating + report) and generated documents; new/saved jobs become 'evaluated'."""
         self.db.execute(

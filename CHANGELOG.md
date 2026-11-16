@@ -5,6 +5,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- Dashboard: an "Add job by link" button, and on each job "Quick-tailor CV" (reorders your master CV so the most
+  relevant bullets and skills come first, with nothing reworded or added) and "Tailor with Claude" (copies the
+  `/job-hunter` command for full tailoring).
 - Dashboard: a Career sites tab listing employers you follow and your job sites, with links and how each is checked.
 - `search` reads Oracle careers portals in `company_careers`, starting with e& and du, so matching jobs reach the tracker.
 - `hunter watch` can list jobs from Oracle careers portals, and watches e& (etisalat) for roles with matching titles.
@@ -38,6 +41,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Evaluation reports start with a match summary: match %, ATS keyword %, strengths, weaknesses, improvement tips.
 
 ### Changed
+- `hunter watch` and `search` skip roles marked Emiratized (for UAE nationals).
 - Autofill uses your name, contact details and current job from `cv.yaml` instead of older values in `config.yaml`.
 - `apply` no longer autofills on LinkedIn, Indeed or Glassdoor, whose terms forbid automation: those forms are filled by hand.
 - Autofill no longer puts contact details into long-question text boxes.
