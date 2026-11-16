@@ -144,9 +144,10 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
     <div class="card detail" id="detail"><div class="empty">Select a job to see its details.</div></div>
   </div>
   <div class="card" id="sitesbox" hidden>
-    <div class="gaphead"><div><b>Career sites</b> <span class="muted">· employers you follow and the job sites where you keep a profile</span></div></div>
+    <div class="gaphead"><div><b>Career sites</b> <span class="muted">· employers you follow and the job sites where you keep a profile</span></div>
+      <button id="addsite" class="primary">Add site</button></div>
     <div class="tablebox"><table class="gaps">
-      <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th>New-job checks</th><th></th></tr></thead>
+      <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th>New-job checks</th><th></th><th></th></tr></thead>
       <tbody id="siterows"></tbody>
     </table><div class="empty" id="siteempty" hidden>No sites match.</div></div>
   </div>
@@ -425,8 +426,46 @@ function renderSites() {
       el("td", {class: "hide-sm"}, s.region || "–"),
       el("td", {class: "num"}, s.kind === "Employer" ? tracked : "–"),
       el("td", {}, checks),
-      el("td", {}, el("a", {href: s.url, target: "_blank", rel: "noopener"}, "Open")));
+      el("td", {}, el("a", {href: s.url, target: "_blank", rel: "noopener"}, "Open")),
+      el("td", {}, el("button", {title: "Remove " + s.name + " from your list", onclick: () => removeSite(s)}, "Remove")));
   }));
+}
+async function postJSON(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
+  return [r, await r.json().catch(() => ({}))];
+}
+async function removeSite(s) {
+  if (!confirm("Remove " + s.name + "? It stops appearing here" + (s.kind === "Employer" ? ", in search and in alerts" : " and in update-cv") +
+    ". Jobs you already tracked stay.")) return;
+  const [r, out] = await postJSON("/api/site-remove", {url: s.url});
+  if (!r.ok) return toast(out.error || "Could not remove it: " + r.status, 6000);
+  await load();
+  toast("Removed " + s.name);
+}
+function openAddSite() {
+  const dlg = $("skilldlg");
+  const name = el("input", {type: "text", maxlength: "80", placeholder: "e.g. Emirates Group"});
+  const url = el("input", {type: "text", placeholder: "https://… the page that lists the jobs"});
+  const kind = el("select", {}, new Option("Employer: its own careers page", "Employer"), new Option("Job site: where you keep a profile", "Job site"));
+  const region = el("select", {}, ...D.regions.map(x => new Option(x, x)));
+  const alerts = el("input", {type: "checkbox", checked: ""});
+  const employerOnly = el("div", {}, el("label", {}, "Region", region),
+    el("label", {class: "confirm"}, alerts, el("span", {}, "Alert me about new jobs here (scheduled checks)")),
+    el("div", {class: "muted", style: "font-size:12.5px"}, "Oracle careers portals, like e& and du, get job search and title alerts. Other pages get alerts when they post new vacancy links."));
+  kind.onchange = () => { employerOnly.hidden = kind.value !== "Employer"; };
+  const add = el("button", {class: "primary", onclick: async () => {
+    add.disabled = true;
+    const [r, out] = await postJSON("/api/site-add", {name: name.value, url: url.value, kind: kind.value, region: region.value, alerts: alerts.checked});
+    add.disabled = false;
+    if (!r.ok) return toast(out.error || "Could not add it: " + r.status, 6000);
+    dlg.close();
+    await load();
+    toast("Added " + name.value);
+  }}, "Add site");
+  dlg.replaceChildren(el("h3", {}, "Add a career site"),
+    el("label", {}, "Name", name), el("label", {}, "Address", url), el("label", {}, "Type", kind), employerOnly,
+    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
+  dlg.showModal(); name.focus();
 }
 // Tidy spelling for a keyword going into the CV; the dialog lets you change it.
 function skillLabel(term) {
@@ -616,6 +655,7 @@ $("gapcsv").onclick = () => {
 };
 $("masterOverleaf").onclick = () => openOverleaf("");
 $("addjob").onclick = openAddJob;
+$("addsite").onclick = openAddSite;
 $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }

@@ -261,7 +261,7 @@ def make_handler(cfg, tracker, token):
             if not self._host_ok() or self.headers.get("X-Token") != token:
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
-            if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor"):
+            if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -278,6 +278,17 @@ def make_handler(cfg, tracker, token):
             try:
                 if path == "/api/add":
                     return self._send(200, add_job(cfg, tracker, body))
+                if path in ("/api/site-add", "/api/site-remove"):
+                    from . import sites
+                    if path == "/api/site-add":
+                        sites.add(root, str(body.get("name") or ""), str(body.get("url") or ""), str(body.get("kind") or ""),
+                                  str(body.get("region") or ""), bool(body.get("alerts")))
+                    else:
+                        sites.remove(root, str(body.get("url") or ""))
+                    fresh = sites.fresh_config(cfg)
+                    cfg.clear()
+                    cfg.update(fresh)
+                    return self._send(200, {"ok": True})
                 if path == "/api/tailor":
                     row = self._row({"id": [str(body.get("id", ""))]})
                     if not row:

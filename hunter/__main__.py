@@ -40,6 +40,8 @@ def load_config(path) -> dict:
     cfg.setdefault("profile", {})
     cfg.setdefault("search", {})
     cfg["_root"] = path.resolve().parent
+    from .sites import apply
+    apply(cfg)  # sites added or removed in the dashboard
     return cfg
 
 
