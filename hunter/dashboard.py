@@ -261,7 +261,8 @@ def make_handler(cfg, tracker, token):
             if not self._host_ok() or self.headers.get("X-Token") != token:
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
-            if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove"):
+            if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
+                            "/api/region-add", "/api/region-remove"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -278,9 +279,15 @@ def make_handler(cfg, tracker, token):
             try:
                 if path == "/api/add":
                     return self._send(200, add_job(cfg, tracker, body))
-                if path in ("/api/site-add", "/api/site-remove"):
+                if path in ("/api/site-add", "/api/site-remove", "/api/region-add", "/api/region-remove"):
                     from . import sites
-                    if path == "/api/site-add":
+                    if path == "/api/region-add":
+                        sites.add_region(root, str(body.get("name") or ""))
+                    elif path == "/api/region-remove":
+                        if len(cfg["search"].get("regions") or []) <= 1:
+                            raise ValueError("Keep at least one region.")
+                        sites.remove_region(root, str(body.get("name") or ""))
+                    elif path == "/api/site-add":
                         sites.add(root, str(body.get("name") or ""), str(body.get("url") or ""), str(body.get("kind") or ""),
                                   str(body.get("region") or ""), bool(body.get("alerts")))
                     else:

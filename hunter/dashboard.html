@@ -145,7 +145,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   </div>
   <div class="card" id="sitesbox" hidden>
     <div class="gaphead"><div><b>Career sites</b> <span class="muted">· employers you follow and the job sites where you keep a profile</span></div>
-      <button id="addsite" class="primary">Add site</button></div>
+      <div class="row" style="margin:0"><button id="regionsbtn">Regions</button><button id="addsite" class="primary">Add site</button></div></div>
     <div class="tablebox"><table class="gaps">
       <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th>New-job checks</th><th></th><th></th></tr></thead>
       <tbody id="siterows"></tbody>
@@ -442,12 +442,49 @@ async function removeSite(s) {
   await load();
   toast("Removed " + s.name);
 }
+async function addRegion(name) {
+  const [r, out] = await postJSON("/api/region-add", {name});
+  if (!r.ok) { toast(out.error || "Could not add it: " + r.status, 6000); return false; }
+  await load();
+  toast("Added region " + name + " (lowest priority)", 4000);
+  return true;
+}
+function openRegions() {
+  const dlg = $("skilldlg");
+  const list = el("div");
+  const draw = () => list.replaceChildren(...D.regions.map((x, i) => el("div", {class: "row", style: "justify-content:space-between;margin:4px 0"},
+    el("span", {}, (i + 1) + ". " + x),
+    el("button", {title: "Stop searching " + x, onclick: async () => {
+      if (!confirm("Remove " + x + "? Search stops keeping jobs there. Jobs you already track stay.")) return;
+      const [r, out] = await postJSON("/api/region-remove", {name: x});
+      if (!r.ok) return toast(out.error || "Could not remove it: " + r.status, 6000);
+      await load(); draw(); toast("Removed region " + x);
+    }}, "Remove"))));
+  const name = el("input", {type: "text", maxlength: "40", placeholder: "e.g. Canada, Qatar"});
+  const add = el("button", {class: "primary", onclick: async () => {
+    if (name.value.trim() && await addRegion(name.value.trim())) { name.value = ""; draw(); }
+  }}, "Add region");
+  draw();
+  dlg.replaceChildren(el("h3", {}, "Regions"),
+    el("div", {class: "muted", style: "font-size:12.5px"}, "In priority order. Search keeps only jobs in these regions. New regions go last."),
+    list, el("label", {}, "New region", name),
+    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Done"), add));
+  dlg.showModal();
+}
 function openAddSite() {
   const dlg = $("skilldlg");
   const name = el("input", {type: "text", maxlength: "80", placeholder: "e.g. Emirates Group"});
   const url = el("input", {type: "text", placeholder: "https://… the page that lists the jobs"});
   const kind = el("select", {}, new Option("Employer: its own careers page", "Employer"), new Option("Job site: where you keep a profile", "Job site"));
-  const region = el("select", {}, ...D.regions.map(x => new Option(x, x)));
+  const region = el("select", {}, ...D.regions.map(x => new Option(x, x)), new Option("+ New region…", "__new"));
+  region.onchange = async () => {
+    if (region.value !== "__new") return;
+    const name = (prompt("New region, such as Canada or Qatar:") || "").trim();
+    if (name && await addRegion(name)) {
+      region.replaceChildren(...D.regions.map(x => new Option(x, x)), new Option("+ New region…", "__new"));
+      region.value = D.regions.find(x => x.toLowerCase() === name.toLowerCase()) || D.regions[D.regions.length - 1];
+    } else region.value = D.regions[0];
+  };
   const alerts = el("input", {type: "checkbox", checked: ""});
   const employerOnly = el("div", {}, el("label", {}, "Region", region),
     el("label", {class: "confirm"}, alerts, el("span", {}, "Alert me about new jobs here (scheduled checks)")),
@@ -656,6 +693,7 @@ $("gapcsv").onclick = () => {
 $("masterOverleaf").onclick = () => openOverleaf("");
 $("addjob").onclick = openAddJob;
 $("addsite").onclick = openAddSite;
+$("regionsbtn").onclick = openRegions;
 $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }

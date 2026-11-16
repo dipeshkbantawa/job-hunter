@@ -5,6 +5,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- Dashboard Career sites tab: Regions (add or remove search regions; new ones go last) and, in Add site, a
+  "+ New region" option.
 - Dashboard Career sites tab: Add site and Remove. Changes are kept in `data/sites.yaml` and apply to search, alerts
   and update-cv; `config.yaml` is not edited.
 - Dashboard: an "Add job" button (paste a link, or the title and description when a site blocks reading), and on each job "Quick-tailor CV" (reorders your master CV so the most

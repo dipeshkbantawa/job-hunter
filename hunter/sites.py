@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from .links import region as region_info
+
 TITLE_MATCH = (r"network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|technician|\bnoc\b|\bsoc\b"
                r"|administrator|engineer|microsoft|incident|service desk|manager")
 TITLE_EXCLUDE = r"UAE national|emirati|graduate|internship|\bintern\b"
@@ -23,7 +25,8 @@ def _path(root: Path) -> Path:
 def load(root: Path) -> dict:
     path = _path(root)
     data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
-    return {"added": list((data or {}).get("added") or []), "removed": list((data or {}).get("removed") or [])}
+    data = data or {}
+    return {k: list(data.get(k) or []) for k in ("added", "removed", "regions_added", "regions_removed")}
 
 
 def _save(root: Path, data: dict):
@@ -41,6 +44,14 @@ def apply(cfg: dict):
     """Merge data/sites.yaml into the loaded config, in place."""
     extra = load(cfg["_root"])
     removed = set(extra["removed"])
+    search = cfg.setdefault("search", {})
+    if extra["regions_added"] or extra["regions_removed"]:
+        gone = {_key(r) for r in extra["regions_removed"]}
+        regions = [r for r in search.get("regions") or ["Remote"] if _key(r) not in gone]
+        for r in extra["regions_added"]:
+            if _key(r) not in {_key(x) for x in regions}:
+                regions.append(r)
+        search["regions"] = regions
     if cfg.get("watch") is None:
         cfg["watch"] = {}
     watch = cfg["watch"]
@@ -102,6 +113,30 @@ def remove(root: Path, url: str):
     data["added"] = [s for s in data["added"] if s["url"] != url]
     if len(data["added"]) == before and url not in data["removed"]:
         data["removed"].append(url)  # a site from config.yaml: hide it rather than edit your config
+    _save(root, data)
+
+
+def _key(name: str) -> str:
+    """'Dubai', 'UAE' and 'Dubai / UAE' are the same region."""
+    return region_info(str(name))["label"].strip().lower()
+
+
+def add_region(root: Path, name: str):
+    name = " ".join(str(name).split())
+    if not name or len(name) > 40 or not re.fullmatch(r"[\w .,&/()'-]+", name):
+        raise ValueError("Give the region a name of up to 40 letters, such as Canada or Qatar.")
+    data = load(root)
+    data["regions_removed"] = [r for r in data["regions_removed"] if _key(r) != _key(name)]
+    if _key(name) not in {_key(r) for r in data["regions_added"]}:
+        data["regions_added"].append(name)
+    _save(root, data)
+
+
+def remove_region(root: Path, label: str):
+    data = load(root)
+    data["regions_added"] = [r for r in data["regions_added"] if _key(r) != _key(label)]
+    if _key(label) not in {_key(r) for r in data["regions_removed"]}:
+        data["regions_removed"].append(label)
     _save(root, data)
 
 
