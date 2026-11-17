@@ -109,6 +109,10 @@ watch:                         # `hunter watch`: notifies about new notices on e
     - name: SDOC
       pages:
         - https://sdoc.gov.np/vacancies
+    - name: Public Service Commission (PSC)
+      json_feed: https://psc.gov.np/front/category/notice-advertisement?page=1   # the list behind psc.gov.np/category/notice-advertisement
+      match: विज्ञापन|advertisement|bigyapan
+      exclude: रद्द|radda|संशोधन|समयावधि थप|पदसङ्ख्या थप|यथास्थिति
 
 blacklist:                     # companies you won't apply to (skipped by search, refused by add)
   # - company: Example Corp

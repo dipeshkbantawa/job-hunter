@@ -5,6 +5,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- `hunter watch` reads notice lists that a site loads as JSON (`json_feed`), and watches Nepal's Public Service
+  Commission (psc.gov.np) for new advertisements, skipping cancellations and amendments.
 - Dashboard Career sites tab: Regions (add or remove search regions; new ones go last) and, in Add site, a
   "+ New region" option.
 - Dashboard Career sites tab: Add site and Remove. Changes are kept in `data/sites.yaml` and apply to search, alerts

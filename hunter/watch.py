@@ -6,7 +6,8 @@ Nepali fiscal year (`{fy}` = 2083-84, `{fy_long}` = 2083-2084), since the post f
 is published. Addresses can change between years ({fy_compact} = 208384 is also available), so also list a page that
 links to each year's post and set `follow: true` to read the linked posts. The first run only records what is there.
 After that, anything new triggers a notification. For an Oracle careers portal (`oracle_url`, `oracle_site`), it lists
-the jobs through the portal's public API and keeps those whose titles fit `match`.
+the jobs through the portal's public API and keeps those whose titles fit `match`. For a site that loads its notice
+list as JSON (`json_feed`, such as Nepal's Public Service Commission), it reads the list's titles and attached files.
 
 It sees that a notice appeared, not its deadline: those are usually inside scanned PDFs, so open the notice to check.
 """
@@ -102,6 +103,20 @@ def oracle_jobs(base: str, site: str) -> dict:
             return jobs
 
 
+def feed_notices(data, base: str) -> dict:
+    """{url: title} from a JSON notice list shaped like PSC's: data.children.data[] with title, upload_date_bs,
+    files[].location and slug. Each notice links to its first file, or to its /file/<slug> page."""
+    children = (data.get("data") or {}).get("children") or {} if isinstance(data, dict) else {}
+    found = {}
+    for item in children.get("data") or []:
+        title = _clean(str(item.get("title_np") or item.get("title") or ""))
+        files = [f.get("location") for f in item.get("files") or [] if str(f.get("location") or "").startswith("http")]
+        url = files[0] if files else (urljoin(base, "/file/" + item["slug"]) if item.get("slug") else "")
+        if title and url:
+            found[_same_form(url)] = f"{title} ({item['upload_date_bs']})" if item.get("upload_date_bs") else title
+    return found
+
+
 def scan_entry(entry: dict, today=None) -> tuple:
     """Returns ({url: title}, failures). A template address that isn't there yet is normal, not a failure."""
     match, exclude = entry.get("match", DEFAULT_MATCH), entry.get("exclude", DEFAULT_EXCLUDE)
@@ -116,6 +131,14 @@ def scan_entry(entry: dict, today=None) -> tuple:
                           if re.search(match, title, re.I) and not re.search(exclude, title, re.I)})
         except (requests.RequestException, ValueError, KeyError) as e:
             failures.append(f"{entry['oracle_url']}: {e}")
+    if entry.get("json_feed"):
+        try:
+            r = requests.get(entry["json_feed"], headers={**BROWSER_UA, "Accept": "application/json"}, timeout=TIMEOUT)
+            r.raise_for_status()
+            found.update({url: title for url, title in feed_notices(r.json(), entry["json_feed"]).items()
+                          if re.search(match, title, re.I) and not re.search(exclude, title, re.I)})
+        except (requests.RequestException, ValueError) as e:
+            failures.append(f"{entry['json_feed']}: {e}")
 
     def read_page(url, must_exist):
         read.add(_same_form(url))
