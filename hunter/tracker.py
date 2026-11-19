@@ -46,6 +46,9 @@ class Tracker:
         if cur.rowcount == 0:
             self.db.execute("UPDATE jobs SET score=?, matched=?, region=?, region_rank=?, description=?, visa=?"
                             " WHERE id=?", (score, ", ".join(matched), region, rank, desc, visa, job.id))
+            if job.source == "manual":  # you re-added it by hand: your title/company/location win
+                self.db.execute("UPDATE jobs SET title=?, company=?, location=? WHERE id=?",
+                                (job.title, job.company, job.location, job.id))
         self.db.commit()
         return cur.rowcount == 1
 

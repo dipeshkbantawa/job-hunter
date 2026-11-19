@@ -22,6 +22,11 @@ CLOSED = re.compile(
     r"no longer (?:accepting applications|available|open|active)|position (?:has been|is) (?:filled|closed)"
     r"|job (?:has )?expired|this (?:job|posting|vacancy|position) (?:is|has been) (?:closed|removed|filled)"
     r"|applications? (?:are|is) (?:now )?closed|job not found|page not found|vacancy (?:has )?expired", re.I)
+# bot-protection pages (Imperva, Cloudflare, DataDome, Akamai...) that stand in for the real page
+BLOCKED = re.compile(
+    r"pardon our interruption|made us think you were a bot|just a moment\.\.\.|attention required"
+    r"|verify (?:that )?you are (?:a )?human|are you a robot|checking your browser|access denied"
+    r"|request unsuccessful\. incapsula|please enable js and disable any ad blocker|captcha", re.I)
 
 
 @dataclass
@@ -147,6 +152,10 @@ def fetch(url: str, channel: str = "", gh_board: str = "") -> Posting:
             return p
     if not p.text:
         p.text = _page_text(page)
+    if not post and len(p.text) < 3000 and (BLOCKED.search(p.title) or BLOCKED.search(p.text[:1500])):
+        host = urlparse(url).netloc.removeprefix("www.")
+        return Posting(url, live="unknown", reason=f"{host} showed a bot check instead of the job ad; "
+                                                     "paste the ad's title and text instead")
     if "linkedin.com" in url and ("authwall" in page or "Sign in" in p.title) and len(p.text) < 800:
         p.live, p.reason = "unknown", "LinkedIn needs a login; paste the JD with --text-file"
     elif CLOSED.search(p.text[:3000]) and len(p.text) < 2500:

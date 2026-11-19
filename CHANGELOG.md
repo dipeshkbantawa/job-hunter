@@ -46,6 +46,14 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   checks on the PDF downloaded from Overleaf and links it for `apply`.
 - Evaluation reports start with a match summary: match %, ATS keyword %, strengths, weaknesses, improvement tips.
 
+- `hunter forget <id>`: remove a job you haven't acted on, with its folder when it holds only the saved ad.
+
+### Fixed
+- Adding a job from a site that shows a bot check (Dubizzle's "Pardon Our Interruption", Cloudflare, Incapsula,
+  DataDome) no longer saves the check page as the job. The dashboard says so and switches to the Paste job
+  description tab with the link kept.
+- Re-adding a job by hand updates its title, company and location.
+
 ### Changed
 - `cv build` stops with a clear message when a bullet isn't plain text (an unquoted `: ` in `cv.yaml`), instead of printing `{...}` in the PDF.
 - `hunter watch` and `search` skip roles marked Emiratized (for UAE nationals).

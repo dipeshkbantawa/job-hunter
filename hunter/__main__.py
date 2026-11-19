@@ -187,6 +187,20 @@ def cmd_open(cfg, tracker, args):
     webbrowser.open(tracker.get(args.id)["url"])
 
 
+def cmd_forget(cfg, tracker, args):
+    row = tracker.get(args.id)
+    if row["status"] != "new":
+        raise SystemExit(f"{row['id'][:8]} is '{row['status']}': only untouched (new) jobs can be removed. "
+                         "Use `mark <id> discarded` instead.")
+    tracker.forget_new(row["id"])
+    print(f"Removed {row['id'][:8]} {row['title']} @ {row['company']}")
+    for d in (cfg["_root"] / "applications").glob(f"{row['id'][:8]}-*"):  # only the saved ad, nothing of yours
+        if d.is_dir() and [f.name for f in d.iterdir()] == ["jd.md"]:
+            (d / "jd.md").unlink()
+            d.rmdir()
+            print(f"  and its folder {d.name}")
+
+
 def cmd_mark(cfg, tracker, args):
     row = tracker.get(args.id)
     tracker.set_status(row["id"], args.status, args.note or "")
@@ -266,7 +280,8 @@ def _add_posting(cfg, tracker, p, force=False, quiet=False):
     if m:
         p.title, p.company = p.title[:m.start()].strip(), p.company if p.company not in ("", "?") else m.group(1).strip()
     if not p.title:
-        raise SystemExit("Could not read a job title; pass --title and --company (and --text-file for the JD).")
+        raise SystemExit((f"{p.reason[:1].upper()}{p.reason[1:]}. " if "bot check" in p.reason else "")
+                         + "Could not read a job title; pass --title and --company (and --text-file for the JD).")
     reason = blacklisted(cfg, p.company)
     if reason and not force:
         raise SystemExit(f"{p.company} is on your blacklist: {reason}. Re-run with --force to add it anyway.")
@@ -569,6 +584,10 @@ def main():
     p = sub.add_parser("open", help="open a job in your browser")
     p.add_argument("id")
     p.set_defaults(fn=cmd_open)
+
+    p = sub.add_parser("forget", help="remove a job you haven't acted on (e.g. a bot-check page added by mistake)")
+    p.add_argument("id")
+    p.set_defaults(fn=cmd_forget)
 
     p = sub.add_parser("mark", help="set a job's status")
     p.add_argument("id")

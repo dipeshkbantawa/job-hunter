@@ -143,6 +143,9 @@ def add_job(cfg, tracker, body: dict) -> dict:
         p = Posting(url, title, company, location, text, live="unknown", reason="pasted job ad")
     else:
         p = fetch(url, channel(cfg))
+        if "bot check" in p.reason and not text:
+            raise ValueError(f"{p.reason[:1].upper()}{p.reason[1:]}. Open the link in your browser, then use the "
+                             "Paste job description tab with the ad's title and text (you can keep the link).")
         if text:
             p.text, p.live, p.reason = text, "unknown", "pasted job ad"
     p.title, p.company, p.location = title or p.title, company or p.company, location or p.location

@@ -266,7 +266,8 @@ function openAddJob() {
     if (!r.ok) {
       if (mode === "link" && /read|description/i.test(out.error || "")) {  // the site blocked reading: switch to pasting
         pasteUrl.value = url.value; show("paste");
-        return toast("That site couldn't be read. Paste the job's title and description instead.", 6000);
+        return toast(/bot check/.test(out.error) ? out.error
+          : "That site couldn't be read. Paste the job's title and description instead.", 8000);
       }
       return toast(out.error || "Could not add it: " + r.status, 6000);
     }
