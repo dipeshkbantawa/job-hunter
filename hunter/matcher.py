@@ -89,6 +89,10 @@ VISA_NO = re.compile(
     r"|(?:not\s+)?require\s+(?:\w+\s+){0,2}sponsorship"
     r"|(?:must|need to)\s+(?:already\s+)?(?:have|hold)\s+(?:the\s+|a\s+)?(?:current\s+)?"
     r"(?:right to work|work authori[sz]ation|valid work)"
+    r"|only\s+(?:considering|accepting|hiring)\s+(?:candidates|applicants|people)\s+(?:\w+\s+){0,4}"
+    r"(?:authori[sz]ed|eligible)\s+to\s+work\s+in"
+    r"|must\s+be\s+(?:legally\s+)?(?:authori[sz]ed|eligible)\s+to\s+work\s+in\s+(?:the\s+)?"
+    r"(?:u\.?s\.?a?\b|united states|u\.?k\.?\b|united kingdom|canada|eu\b|european union)"
     r"|relocation\s+(?:is\s+)?not\s+(?:\w+\s+)?(?:provided|offered|available|supported)"
     # South Korea: nationals / existing visa holders only
     r"|korean\s+(?:citizens?|nationals?)\s+only|only\s+(?:\w+\s+){0,3}korean\s+(?:citizens?|nationals?)"
@@ -101,6 +105,9 @@ VISA_YES = re.compile(
     r"|sponsor(?:ship)?\s+(?:for|of)\s+(?:a\s+|an\s+|your\s+)?(?:work\s+|employment\s+)?(?:visa|permit|pass)"
     r"|(?:employment\s+pass|work\s+visa|work\s+permit)\s+(?:sponsorship|support|assistance)"
     r"|(?:help|assist|support)\w*\s+(?:you\s+)?with\s+(?:your\s+)?(?:visa|work permit|immigration)"
+    # benefits lists: "UAE employment visa and contract", "work visa provided"
+    r"|(?:employment|work|residence)\s+visa\s+(?:and|&)\s+(?:\w+\s+){0,2}(?:contract|labou?r card|insurance)"
+    r"|(?:employment|work|residence)\s+visa\s+(?:is\s+|will be\s+)?(?:provided|included|offered|sponsored)"
     # South Korea: E-7 (skilled worker) sponsorship, 비자 지원 = visa support
     r"|e-?7\s*(?:visa\s*)?(?:sponsor|support|available|provided|issu)|(?:sponsor|support|issu)\w*\s+(?:\w+\s+){0,2}e-?7"
     r"|비자\s*(?:지원|스폰서|발급\s*지원)", re.I)

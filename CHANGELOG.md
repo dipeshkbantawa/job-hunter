@@ -53,6 +53,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   DataDome) no longer saves the check page as the job. The dashboard says so and switches to the Paste job
   description tab with the link kept.
 - Re-adding a job by hand updates its title, company and location.
+- Visa detection reads benefits-list wording ("UAE employment visa and contract", "work visa provided") as an offer,
+  and "only considering candidates authorized to work in the United States" / "must be authorized to work in the
+  US/UK/Canada/EU" as no sponsorship.
 
 ### Changed
 - `cv build` stops with a clear message when a bullet isn't plain text (an unquoted `: ` in `cv.yaml`), instead of printing `{...}` in the PDF.
