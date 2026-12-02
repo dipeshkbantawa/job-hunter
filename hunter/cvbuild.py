@@ -40,6 +40,7 @@ li { margin: 0 0 1.5px; }
 .comp { margin: 0; }
 .skills p { margin: 0 0 2px; }
 .letter p { margin: 0 0 9px; }
+.letter ul { margin: -4px 0 9px; }
 """
 
 
@@ -124,9 +125,33 @@ def render_letter(d: dict, cv: dict) -> str:
         out.append(f"<p>{_md(d['recipient'])}<br>{_md(d.get('company', ''))}</p>")
     out.append(f"<p><strong>Re: {_md(d.get('role', ''))}</strong></p>")
     out.append(f"<p>{_md(d.get('greeting', 'Dear Hiring Manager,'))}</p>")
-    out += [f"<p>{_md(p)}</p>" for p in d.get("paragraphs") or []]
+    for p in d.get("paragraphs") or []:
+        out += [f"<p>{_md(body)}</p>" if kind == "p" else "<ul>" + "".join(f"<li>{_md(b)}</li>" for b in body) + "</ul>"
+                for kind, body in letter_blocks(p)]
     out.append(f"<p>{_md(d.get('closing', 'Kind regards,'))}<br>{_md(cv['name'])}</p>")
     return _page(f"{cv['name']} - Cover letter - {d.get('company', '')}", "<div class=letter>" + "\n".join(out) + "</div>")
+
+
+def letter_blocks(paragraph) -> list:
+    """("p", text) and ("ul", [items]) pieces of one letter paragraph: lines starting with "- " are bullets."""
+    out, text = [], []
+    for line in str(paragraph or "").splitlines():
+        m = re.match(r"\s*[-•]\s+(.*)", line)
+        if m:
+            if text:
+                out.append(("p", " ".join(text)))
+                text = []
+            if not out or out[-1][0] != "ul":
+                out.append(("ul", []))
+            out[-1][1].append(m.group(1).strip())
+        elif line.strip():
+            if out and out[-1][0] == "ul":
+                out[-1][1][-1] += " " + line.strip()  # a wrapped bullet
+            else:
+                text.append(line.strip())
+    if text:
+        out.append(("p", " ".join(text)))
+    return out
 
 
 def _page(title, body) -> str:

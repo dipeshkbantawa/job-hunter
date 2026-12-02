@@ -94,6 +94,12 @@ dialog input[type=text],dialog select{display:block;width:100%;margin-top:4px;pa
 dialog .confirm{display:flex;gap:8px;align-items:flex-start}
 dialog .warnbox{background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 10px;font-size:13px;margin:10px 0}
 dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+dialog.wide{width:min(780px,94vw)}
+dialog .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+dialog .grid2 label{margin:6px 0}
+dialog textarea.letter{font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+dialog .actions .sp{flex:1}
+.cover .row{margin:6px 0 0}
 .bar{height:6px;border-radius:3px;background:var(--bad);opacity:.7;min-width:2px}
 .legend{font-size:12px;color:var(--muted);margin:8px 2px 0}
 .notes{white-space:pre-wrap;font-size:13px;color:var(--muted)}
@@ -229,6 +235,77 @@ async function quickTailor(j, btn) {
   if (!r.ok) return toast(out.error || "Could not tailor: " + r.status, 6000);
   await load();
   toast(out.message, 6000);
+}
+// Cover letter per job: applications/<id>/cover.yaml, built into PDF / Word / text files to attach to the form.
+function coverBox(j, fileLink) {
+  const c = j.cover, id8 = j.id.slice(0, 8);
+  return el("div", {class: "ats cover"},
+    el("div", {}, el("b", {}, "Cover letter"), " · ",
+      c ? [el("span", {class: "chip good"}, "saved"), " ", el("span", {class: "muted"}, c.file + " · " + c.updated.replace("T", " "))]
+        : el("span", {class: "muted"}, "none yet")),
+    c ? el("div", {class: "row"}, el("span", {class: "muted"}, "Attach:"), fileLink("cover", "PDF"), fileLink("cover_docx", "Word"), fileLink("cover_txt", "Text")) : null,
+    el("div", {class: "row"},
+      el("button", {title: c ? "Open the saved letter in the editor" : "Start from a draft built from your master CV and this ad, then edit it",
+        onclick: e => openCover(j, e.currentTarget)}, c ? "Edit cover letter" : "Write cover letter"),
+      el("button", {title: "Copy the command for a cover letter written by Claude Code from your CV and this ad",
+        onclick: () => copyText("/job-hunter cover " + id8, "Copied. Paste it into Claude Code, opened in the job-hunter folder. Reload here when it's done.")}, "Cover letter with Claude"),
+      c?.editable ? el("button", {title: "Copy the letter as plain text, for forms with an 'Enter manually' box",
+        onclick: async () => { const r = await fetch("/api/cover?id=" + encodeURIComponent(j.id)); const out = await r.json().catch(() => ({}));
+          out.text ? copyText(out.text, "Cover letter copied as text.") : toast("Could not read the letter.", 4000); }}, "Copy text") : null));
+}
+// The letter as plain text from the greeting on, as the server writes it (bold markers removed).
+function letterText(f) {
+  const body = f.paragraphs.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\r/g, "").split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  return [f.greeting || "Dear Hiring Manager,", ...body, (f.closing || "Kind regards,") + "\n" + D.cv_name].join("\n\n") + "\n";
+}
+async function openCover(j, btn) {
+  btn.disabled = true;
+  let r = await fetch("/api/cover?id=" + encodeURIComponent(j.id)), out = await r.json().catch(() => ({}));
+  let drafted = false;
+  if (r.ok && !out.letter) { [r, out] = await postJSON("/api/cover-draft", {id: j.id}); drafted = true; }
+  btn.disabled = false;
+  if (!r.ok || !out.letter) return toast(out.error || "Could not open the letter: " + r.status, 6000);
+  const L = out.letter, dlg = $("skilldlg"), id8 = j.id.slice(0, 8);
+  const field = (k, ph) => el("input", {type: "text", value: L[k] || "", placeholder: ph || ""});
+  const f = {company: field("company"), role: field("role"), recipient: field("recipient", "Hiring Manager, or a name from the ad"),
+    greeting: field("greeting", "Dear Hiring Manager,"), closing: field("closing", "Kind regards,")};
+  f.paragraphs = el("textarea", {rows: "16", class: "letter"});
+  f.paragraphs.value = L.paragraphs || "";
+  const values = () => Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value]));
+  const count = el("span", {class: "muted", style: "font-size:12.5px"});
+  const recount = () => { const w = (letterText(values()).match(/\b\w[\w'-]*\b/g) || []).length;
+    count.textContent = w + " words" + (w < 200 ? " · a bit short" : w > 400 ? " · aim for 250-350" : ""); };
+  f.paragraphs.oninput = recount;
+  const redraft = el("button", {title: "Replace the text with a fresh draft from your master CV and this ad", onclick: async () => {
+    if (!confirm("Replace the letter text with a new draft from your CV? Your edits in this window are lost.")) return;
+    const [r2, d2] = await postJSON("/api/cover-draft", {id: j.id});
+    if (!r2.ok) return toast(d2.error || "Could not draft: " + r2.status, 6000);
+    for (const k of Object.keys(f)) f[k].value = d2.letter[k] || "";
+    recount();
+  }}, "New draft from CV");
+  const save = el("button", {class: "primary", onclick: async () => {
+    save.disabled = true; save.textContent = "Building PDF…";
+    const [r2, d2] = await postJSON("/api/cover", {id: j.id, letter: values()});
+    save.disabled = false; save.textContent = "Save and build files";
+    if (!r2.ok) return toast(d2.error || "Could not save: " + r2.status, 9000);
+    dlg.close();
+    await load();
+    toast(d2.message, 6000);
+  }}, "Save and build files");
+  dlg.className = "wide";
+  dlg.onclose = () => { dlg.className = ""; dlg.onclose = null; };
+  dlg.replaceChildren(el("h3", {}, "Cover letter · " + j.company + " · " + j.title),
+    drafted ? el("div", {class: "warnbox"}, "Draft built from your master CV only: it quotes your CV bullets that best match the ad. Reword it in your own voice and the ad's language, and keep every fact true. For a fully written letter, use Cover letter with Claude.") : null,
+    el("div", {class: "grid2"}, el("label", {}, "Company", f.company), el("label", {}, "Role", f.role),
+      el("label", {}, "Recipient", f.recipient), el("label", {}, "Greeting", f.greeting)),
+    el("label", {}, "Letter (blank line between paragraphs; lines starting with \"- \" become bullets; **bold** works)", f.paragraphs),
+    el("div", {class: "grid2"}, el("label", {}, "Closing", f.closing), el("div")),
+    el("div", {class: "muted", style: "font-size:12.5px"}, "Saving checks the letter against cv.yaml: a number that isn't in your CV is refused. Files: applications/" + id8 + "-…/ as PDF, Word and text."),
+    el("div", {class: "actions"}, count, el("span", {class: "sp"}), redraft,
+      el("button", {title: "Copy the letter as plain text (from the greeting on)", onclick: () => copyText(letterText(values()), "Cover letter copied as text.")}, "Copy text"),
+      el("button", {onclick: () => dlg.close()}, "Cancel"), save));
+  recount();
+  dlg.showModal();
 }
 // Two ways in: a job's link (read from the site), or the job ad pasted by hand for sites that block reading.
 function openAddJob() {
@@ -594,7 +671,8 @@ function render() {
     const visa = VISA[j.visa];
     return el("tr", {class: j.id === sel ? "sel" : "", "data-id": j.id, onclick: () => select(j.id)},
       el("td", {}, el("div", {class: "t"}, j.title), el("div", {class: "sub"}, j.company + (j.location ? " · " + j.location : ""),
-        ...visaChips(j).filter(Boolean).flatMap(c => [" ", c]), j.due ? [" ", el("span", {class: "chip warn"}, "follow-up")] : null)),
+        ...visaChips(j).filter(Boolean).flatMap(c => [" ", c]), j.due ? [" ", el("span", {class: "chip warn"}, "follow-up")] : null,
+        j.cover ? [" ", el("span", {class: "chip info", title: "Cover letter saved: " + j.cover.file}, "cover letter")] : null)),
       el("td", {class: "hide-sm"}, j.region || "–"),
       el("td", {}, statusChip(j.status)),
       el("td", {class: "num"}, ratingChip(j.rating)),
@@ -638,7 +716,7 @@ function renderDetail() {
       ...visaChips(j),
       j.live ? el("span", {class: "chip " + (j.live === "live" ? "good" : j.live === "closed" ? "bad" : "")}, "posting " + j.live) : null),
     el("div", {class: "row"}, /^https?:/.test(j.url) ? el("a", {href: j.url, target: "_blank", rel: "noopener noreferrer"}, "Open posting ↗") : el("span", {class: "muted"}, "Pasted job ad"),
-      fileLink("cv", "CV PDF"), fileLink("cover", "Cover letter PDF"),
+      fileLink("cv", "CV PDF"),
       el("button", {title: j.tailored ? "Open the tailored CV for this job in Overleaf" : "No tailored CV yet: opens your master CV",
         onclick: () => openOverleaf(j.id)}, j.tailored ? "Tailored CV in Overleaf" : "CV in Overleaf")),
     el("div", {class: "row"},
@@ -656,6 +734,7 @@ function renderDetail() {
       el("dt", {}, "Status since"), el("dd", {}, (j.status_at || j.found_at || "–").replace("T", " ")),
       j.applied_at ? [el("dt", {}, "Applied"), el("dd", {}, j.applied_at.replace("T", " "))] : null),
     atsBox(j.ats),
+    coverBox(j, fileLink),
     el("div", {class: "statusform"}, statusSel, note, save),
     j.notes ? el("div", {class: "notes"}, j.notes) : null,
     docs.length ? el("div", {class: "doctabs"}, ...docs.map(k => el("button", {class: "tab" + (k === docKind ? " on" : ""),

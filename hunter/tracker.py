@@ -118,6 +118,11 @@ class Tracker:
         self.db.execute("UPDATE jobs SET cv_pdf=? WHERE id=?", (cv_pdf, job_id))
         self.db.commit()
 
+    def link_cover(self, job_id: str, cover_pdf: str):
+        """Attach a cover letter to a job without changing its status."""
+        self.db.execute("UPDATE jobs SET cover_pdf=? WHERE id=?", (cover_pdf, job_id))
+        self.db.commit()
+
     def record(self, job_id: str, rating=None, report=None, cv_pdf=None, cover_pdf=None):
         """Store an evaluation (1-5 rating + report) and generated documents; new/saved jobs become 'evaluated'."""
         self.db.execute(

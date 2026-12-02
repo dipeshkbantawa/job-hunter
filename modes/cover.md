@@ -18,8 +18,12 @@ paragraphs:
 closing: Kind regards,
 ```
 Rules: 250-350 words, plain confident English, no "passionate", no clichés, every fact and number from
-`cv.yaml`. Show the draft in chat and get the user's OK before building.
+`cv.yaml`. A paragraph may hold a short bullet list: one line per bullet, starting with "- ". If a `cover.yaml`
+already exists (the user may have drafted or edited it in the dashboard), start from it rather than from scratch.
+Show the draft in chat and get the user's OK before building.
 
 ## Build
 `.venv\Scripts\python.exe -m hunter cover build --data applications/<id>-<slug>/cover.yaml --job <id>`
-(The numbers fact check must pass.)
+It writes `<Name>_Cover_Letter_<Company>.pdf`, `.docx` and `.txt` next to `cover.yaml` and links the PDF to the job.
+The numbers fact check must pass: every number in the paragraphs must be in `cv.yaml` (years and numbers in the
+role title are fine). Tell the user they can review or edit it in the dashboard's Cover letter box and reload it there.

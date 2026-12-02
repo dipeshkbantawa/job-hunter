@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, atscheck, cvbuild
+from . import __version__, atscheck, coverletter, cvbuild
 from .cvtex import render_tex
 from .links import region
 from .matcher import korean_required
@@ -44,10 +44,13 @@ def _inside(root: Path, rel):
 
 def _paths(root: Path, row):
     folder = _folder(root, row)
+    cover = _inside(root, row["cover_pdf"])
     return {"report": _inside(root, row["report"]) or (folder and _inside(root, folder / "report.md")),
             "jd": folder and _inside(root, folder / "jd.md"),
             "cv": _inside(root, row["cv_pdf"]),
-            "cover": _inside(root, row["cover_pdf"])}
+            "cover": cover,
+            "cover_docx": cover and _inside(root, cover.with_suffix(".docx")),
+            "cover_txt": cover and _inside(root, cover.with_suffix(".txt"))}
 
 
 _ATS = {}  # (path, mtime) -> (score, issues, text)
@@ -92,6 +95,9 @@ def _data(cfg, tracker):
         j["korean"] = korean_required(r["description"])
         folder = _folder(root, r)
         j["tailored"] = bool(folder and (folder / "cv.yaml").is_file())
+        j["cover"] = ({"file": paths["cover"].name, "updated": datetime.fromtimestamp(paths["cover"].stat().st_mtime)
+                       .isoformat(timespec="seconds"), "editable": bool(folder and (folder / "cover.yaml").is_file())}
+                      if paths["cover"] else None)
         cv, kind = (paths["cv"], "tailored") if paths["cv"] else (master, "master")
         j["ats"] = _ats(cv, kind, r["description"], skills) if cv else None
         jobs.append(j)
@@ -100,7 +106,8 @@ def _data(cfg, tracker):
     regions = [region(n)["label"] for n in (cfg["search"].get("regions") or ["Remote"])]
     return {"version": __version__, "jobs": jobs, "funnel": f, "statuses": STATUSES, "active": ACTIVE, "regions": regions,
             "master_ats": _ats_check(master)[0] if master else None,
-            "sites": _career_sites(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})), "profile_gaps": _profile_gaps(root)}
+            "sites": _career_sites(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
+            "cv_name": _load_master(root).get("name", ""), "profile_gaps": _profile_gaps(root)}
 
 
 def _career_sites(cfg) -> list:
@@ -168,6 +175,44 @@ def quick_tailor(cfg, tracker, row) -> dict:
                        f"{len(result['terms'])} of the ad's keywords guided the order."}
 
 
+def cover_get(cfg, row) -> dict:
+    """The job's saved cover letter for the editor, and its text for pasting into a form."""
+    root = cfg["_root"]
+    folder = _folder(root, row)
+    letter = coverletter.load(folder)
+    if not letter:
+        return {"letter": None}
+    master = _load_master(root)
+    try:
+        text = coverletter.to_text(coverletter.clean(letter), master, header=False)
+    except ValueError:
+        text = ""
+    return {"letter": {**letter, "paragraphs": "\n\n".join(str(p) for p in letter.get("paragraphs") or [])}, "text": text}
+
+
+def cover_draft(cfg, row) -> dict:
+    """A first draft from the master CV only: nothing is invented, so the candidate edits it into shape."""
+    letter = coverletter.draft(_load_master(cfg["_root"]), row, (cfg.get("search") or {}).get("skills") or [])
+    return {"letter": {**letter, "paragraphs": "\n\n".join(letter["paragraphs"])}}
+
+
+def cover_save(cfg, tracker, row, letter: dict) -> dict:
+    """Save the edited letter as cover.yaml, build PDF / DOCX / text, and link the PDF to the job."""
+    from .__main__ import channel, job_dir
+    root = cfg["_root"]
+    if not isinstance(letter, dict):
+        raise ValueError("No letter to save.")
+    master = _load_master(root)
+    folder = _folder(root, row) or job_dir(cfg, row)
+    try:
+        result = coverletter.build(letter, master, folder, channel(cfg))
+    except PermissionError:
+        raise ValueError("Couldn't write the cover letter files. Close the PDF or Word file if it's open, then save again.")
+    tracker.link_cover(row["id"], str(result["pdf"].resolve().relative_to(root.resolve())))
+    return {"message": f"Cover letter saved: {result['pdf'].name} ({result['words']} words). PDF, Word and text files are ready.",
+            "text": coverletter.to_text(coverletter.clean(letter), master, header=False)}
+
+
 def _load_master(root: Path) -> dict:
     return cvbuild.load(root / "cv.yaml") if (root / "cv.yaml").is_file() else {}
 
@@ -209,7 +254,7 @@ def make_handler(cfg, tracker, token):
         def log_message(self, *a):  # keep the terminal quiet
             pass
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8", filename=None):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, default=str)
             if isinstance(body, str):
@@ -219,6 +264,9 @@ def make_handler(cfg, tracker, token):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if filename:  # PDFs open in the browser; Word and text files download under their real name
+                kind = "inline" if filename.lower().endswith(".pdf") else "attachment"
+                self.send_header("Content-Disposition", f'{kind}; filename="{filename}"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -257,7 +305,12 @@ def make_handler(cfg, tracker, token):
                 if url.path == "/api/doc":
                     return self._send(200, p.read_text(encoding="utf-8", errors="replace"),
                                       "text/plain; charset=utf-8")
-                return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+                ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+                return self._send(200, p.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""),
+                                  re.sub(r'[^\w.-]', "_", p.name))
+            if url.path == "/api/cover":
+                row = self._row(q)
+                return self._send(200, cover_get(cfg, row)) if row else self._send(404, {"error": "not found"})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -265,7 +318,7 @@ def make_handler(cfg, tracker, token):
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
             if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
-                            "/api/region-add", "/api/region-remove"):
+                            "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -304,6 +357,13 @@ def make_handler(cfg, tracker, token):
                     if not row:
                         return self._send(400, {"error": "unknown job"})
                     return self._send(200, quick_tailor(cfg, tracker, row))
+                if path in ("/api/cover", "/api/cover-draft"):
+                    row = self._row({"id": [str(body.get("id", ""))]})
+                    if not row:
+                        return self._send(400, {"error": "unknown job"})
+                    if path == "/api/cover-draft":
+                        return self._send(200, cover_draft(cfg, row))
+                    return self._send(200, cover_save(cfg, tracker, row, body.get("letter")))
             except (ValueError, OSError) as ex:
                 return self._send(400, {"error": str(ex)})
             row = self._row({"id": [str(body.get("id", ""))]})

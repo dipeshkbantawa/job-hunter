@@ -502,19 +502,20 @@ def _cv_import(cfg, tracker, args, master_path):
 
 
 def cmd_cover(cfg, tracker, args):
-    from . import cvbuild
+    from . import coverletter, cvbuild
     master = cvbuild.load(cfg["_root"] / "cv.yaml")
     data_path = Path(args.data)
-    letter = cvbuild.load(data_path)
-    extra = sorted(cvbuild._numbers(cvbuild.flatten(letter.get("paragraphs"))) - cvbuild._numbers(cvbuild.flatten(master)))
-    extra = [n for n in extra if not re.fullmatch(r"20\d\d|\d{1,2}", n)]
-    if extra and not args.skip_fact_check:
-        raise SystemExit(f"Fact check FAILED - numbers not in your master CV: {', '.join(extra)}")
-    out = data_path.with_suffix(".pdf")
-    cvbuild.to_pdf(cvbuild.render_letter(letter, master), out, channel(cfg))
-    print(f"Cover letter: {out}")
+    try:  # PDF, DOCX and text, named <Name>_Cover_Letter_<Company>, next to the cover.yaml
+        result = coverletter.build(cvbuild.load(data_path), master, data_path.parent, channel(cfg),
+                                   save_data=False, skip_fact_check=args.skip_fact_check)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
+    out = result["pdf"]
+    print(f"Cover letter ({result['words']} words): {out}\n  also {out.with_suffix('.docx').name} and {out.with_suffix('.txt').name}")
     if args.job:
-        tracker.record(tracker.get(args.job)["id"], cover_pdf=str(out))
+        root = cfg["_root"].resolve()
+        path = out.resolve()
+        tracker.record(tracker.get(args.job)["id"], cover_pdf=str(path.relative_to(root) if path.is_relative_to(root) else path))
 
 
 def cmd_followups(cfg, tracker, args):

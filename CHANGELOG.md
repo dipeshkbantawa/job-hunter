@@ -5,6 +5,11 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- Dashboard: a Cover letter box on each job. Write or edit the letter in the dashboard (it starts from a draft that
+  quotes your CV bullets best matching the ad, adding nothing), save it as PDF, Word and text files named
+  `<Name>_Cover_Letter_<Company>` in the job's folder, copy it as text for "Enter manually" form fields, or copy
+  `/job-hunter cover <id>` for Claude Code. A "cover letter" chip in the job list shows which jobs have one.
+- `hunter cover build` also writes the Word and text versions, and supports "- " bullet lines in paragraphs.
 - `hunter watch` reads notice lists that a site loads as JSON (`json_feed`), and watches Nepal's Public Service
   Commission (psc.gov.np) for new advertisements, skipping cancellations and amendments.
 - Dashboard Career sites tab: Regions (add or remove search regions; new ones go last) and, in Add site, a
@@ -58,6 +63,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   US/UK/Canada/EU" as no sponsorship.
 
 ### Changed
+- Cover letter fact check is stricter: any number not in `cv.yaml` is refused (before, every 1-2 digit number
+  passed, so "15 years" got through). Years and numbers in the role's title are still fine.
+- Saving a cover letter from the dashboard no longer moves a new job to "evaluated" (`Tracker.link_cover`).
 - `cv build` stops with a clear message when a bullet isn't plain text (an unquoted `: ` in `cv.yaml`), instead of printing `{...}` in the PDF.
 - `hunter watch` and `search` skip roles marked Emiratized (for UAE nationals).
 - Autofill uses your name, contact details and current job from `cv.yaml` instead of older values in `config.yaml`.
