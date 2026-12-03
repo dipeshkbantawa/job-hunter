@@ -4,6 +4,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 `hunter/__init__.py` (`python -m hunter --version`). Each release is tagged `vX.Y.Z` in git.
 
 ## [Unreleased]
+
+## [0.6.0] - 2026-12-03
 ### Added
 - Dashboard: a Cover letter box on each job. Write or edit the letter in the dashboard (it starts from a draft that
   quotes your CV bullets best matching the ad, adding nothing), save it as PDF, Word and text files named
