@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from . import atscheck
+
 CSS = """
 @page { size: A4; margin: 11mm 13mm 11mm 13mm; }
 * { box-sizing: border-box; }
@@ -58,13 +60,17 @@ def _contact(d) -> str:
 
 
 def check_text(d: dict):
-    """Every bullet must be plain text. An unquoted ': ' turns a YAML line into a mapping, which would print as {...}."""
-    for section in ("experience", "projects"):
-        for item in d.get(section) or []:
-            for bullet in item.get("bullets") or []:
-                if not isinstance(bullet, str):
-                    raise ValueError(f"A bullet under {item.get('title') or item.get('name')} isn't plain text: "
-                                     f"{str(bullet)[:70]}... Put the whole line in double quotes in the CV file.")
+    """Every line must be plain text. An unquoted ': ' turns a YAML line into a mapping, which would print as {...}."""
+    lines = [(f"A bullet under {item.get('title') or item.get('name')}", b) for section in ("experience", "projects")
+             for item in d.get(section) or [] for b in item.get("bullets") or []]
+    lines += [(f"A line under {section}", x) for section in ("competencies", "certifications") for x in d.get(section) or []]
+    lines += [(f"A skill under {group}", x) for group, items in (d.get("skills") or {}).items()
+              for x in (items if isinstance(items, list) else [])]
+    for where, x in lines:
+        if isinstance(x, (dict, list)) or x is None:
+            shown = "; ".join(f"{k}: {v}" for k, v in x.items()) if isinstance(x, dict) else str(x)
+            raise ValueError(f"{where} isn't plain text: {shown[:70]}{'...' if len(shown) > 70 else '.'} "
+                             "Put the whole line in double quotes in the CV file.")
 
 
 def render_cv(d: dict) -> str:
@@ -173,7 +179,13 @@ def to_pdf(html_text: str, out: Path, channel: str = "") -> Path:
 
 
 def load(path: Path) -> dict:
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    try:
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as ex:
+        mark = getattr(ex, "problem_mark", None)
+        raise ValueError(f"Can't read {Path(path).name}" + (f", line {mark.line + 1}" if mark else "")
+                         + f": {getattr(ex, 'problem', None) or ex}. If the text contains a colon or quotes, "
+                         "put the whole line in double quotes.") from ex
 
 
 def add_skill(path: Path, group: str, skill: str, backup_dir: Path = None) -> bool:
@@ -207,10 +219,11 @@ def add_skill(path: Path, group: str, skill: str, backup_dir: Path = None) -> bo
 
 # --- fact check: a tailored document must not contain numbers/claims absent from the master CV ---
 
-NUM = re.compile(r"\d[\d,.]*\s?(?:%|\+|k|K|M|x)?")
+NUM = re.compile(r"\d[\d,.]*(?:\s?(?:%|\+|[kKMx](?![A-Za-z0-9])))?")  # "47 Kubernetes" is 47, not 47k
 
 
 def _numbers(text: str) -> set:
+    text = re.sub(r"\b(?:GMT|UTC)\s?[+-]\s?\d{1,2}(?::\d\d)?", " ", text)  # a time zone isn't a claim
     return {re.sub(r"[\s,]", "", m.group()).rstrip(".").lower() for m in NUM.finditer(text)}
 
 
@@ -222,15 +235,50 @@ def flatten(d) -> str:
     return str(d or "")
 
 
+def extra_numbers(text: str, master: dict) -> list:
+    """Numbers in a text that appear nowhere in the master CV (years are fine)."""
+    return sorted(n for n in _numbers(text) - _numbers(flatten(master)) if not re.fullmatch(r"20\d\d", n))
+
+
+def extra_tools(text: str, master: dict) -> list:
+    """Known tools, platforms and certifications named in a text but nowhere in the master CV."""
+    have, said = atscheck.norm(flatten(master)), atscheck.norm(text)
+    return [t for t in atscheck.TERMS if t not in atscheck.GENERIC
+            and atscheck.has_term(t, said) and not atscheck.has_term(t, have)]
+
+
+# words that describe any IT work without claiming a tool or qualification, so rewording may use them freely
+PLAIN_WORDS = set(atscheck.stems("""a an and or of to in on for with at by from as the via using across into per not
+access administration base based collaboration communication configuration connectivity control controls coordination
+customer cybersecurity delivery deployment documentation end environment hands improvement infrastructure issue knowledge
+leadership maintenance management mentoring multi operations optimisation optimization ownership partnership performance
+planning platform pre post practices problem process production reliability reporting resolution response segmentation
+service shell skills solving staff stakeholder strategy support system team technical testing tools training
+troubleshooting user workflow""") + sorted(s for g in atscheck.GENERIC for s in atscheck.stems(g)))
+
+
+def extra_skills(tailored: dict, master: dict) -> list:
+    """Skills and competencies with a word the master CV never uses in any form. Rewording is fine; new skills are not."""
+    known = set(atscheck.stems(flatten(master))) | PLAIN_WORDS
+    items = list(tailored.get("competencies") or [])
+    for group in (tailored.get("skills") or {}).values():
+        items += group if isinstance(group, list) else [group]
+    return [str(i) for i in items if any(s not in known and not s.isdigit() for s in atscheck.stems(str(i)))]
+
+
 def fact_check(tailored: dict, master: dict) -> list:
-    """Return problems: numbers/years/employers/titles in the tailored doc that the master CV doesn't have."""
+    """Return problems: numbers, skills, tools, employers, titles, dates or certifications in the tailored CV that the
+    master CV doesn't have. It can't tell whether a number from the master is used for the right thing."""
     problems = []
-    master_text = flatten(master)
-    extra = sorted(_numbers(flatten(tailored)) - _numbers(master_text))
-    # dates of today's letter are fine
-    extra = [n for n in extra if not re.fullmatch(r"20\d\d|\d{1,2}", n)]
+    extra = extra_numbers(flatten(tailored), master)
     if extra:
         problems.append(f"numbers not in your master CV: {', '.join(extra[:15])}")
+    skills = extra_skills(tailored, master)
+    problems += [f"skill not in your master CV: {s}" for s in skills]
+    tools = [t for t in extra_tools(flatten(tailored), master)
+             if not any(atscheck.has_term(t, atscheck.norm(s)) for s in skills)]
+    if tools:
+        problems.append(f"tools not in your master CV: {', '.join(tools)}")
     m_jobs = {(e.get("company", "").lower(), e.get("title", "").lower()) for e in master.get("experience") or []}
     for e in tailored.get("experience") or []:
         key = (e.get("company", "").lower(), e.get("title", "").lower())

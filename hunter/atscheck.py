@@ -26,6 +26,12 @@ ALIASES = {"office 365": "microsoft 365", "o365": "microsoft 365", "m365": "micr
            "help desk": "helpdesk", "service-desk": "service desk", "rca": "root cause",
            "amazon web services": "aws", "google cloud": "gcp", "k8s": "kubernetes", "wifi": "wi-fi"}
 
+# TERMS that describe work rather than name a tool: fine as rewording when the CV's own words support them
+GENERIC = set("""ticketing|helpdesk|service desk|incident management|incident response|root cause|troubleshooting|
+escalation|customer support|technical support|remote support|documentation|knowledge base|runbooks|monitoring|firewall|
+routing|switching|load balancing|backup|disaster recovery|phishing|endpoint|patch management|asset management|onboarding|
+saas|networking|security|cloud|automation|scripting|lan|wan""".replace("\n", "").split("|"))
+
 SECTIONS = {
     "experience": r"(work|professional|employment)?\s*(experience|history)",
     "education": r"education|academic|qualifications",
@@ -86,6 +92,23 @@ def norm(text: str) -> str:
 
 def has_term(term: str, ntext: str) -> bool:
     return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"s?(?![a-z0-9])", ntext) is not None  # plural ok
+
+
+SUFFIX = re.compile(r"(?:ations?|ating|ated?|ates|ments?|ings?|ers?|ors?|ions?|ies|ied|ed|es|al|ly|e|s|y)$")
+
+
+def stems(text: str) -> list:
+    """The words of a text without their endings, so onboard, onboarding and onboarded compare equal."""
+    out = []
+    for w in re.findall(r"[a-z0-9][a-z0-9+#]*", norm(text)):
+        s = SUFFIX.sub("", w)
+        out.append(s if len(s) >= 4 else w)
+    return out
+
+
+def similar_term(term: str, text: str) -> bool:
+    """The text has another form of the term ("onboard" for "onboarding"). An ATS may still miss it."""
+    return f" {' '.join(stems(term))} " in f" {' '.join(stems(text))} "
 
 
 def check(path: Path) -> Result:

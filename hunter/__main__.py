@@ -268,6 +268,9 @@ def cmd_cv_check(cfg, tracker, args):
     print(f"\nKeyword match vs {target}: {cover}% of keyword mentions are in your CV")
     print("  In your CV:      " + ", ".join(f"{t} ({n})" for t, n, _ in have[:20]))
     print("  Missing (jobs):  " + ", ".join(f"{t} ({n})" for t, n, _ in miss[:20]))
+    near = [t for t, _, _ in miss if atscheck.similar_term(t, res.text)]
+    if near:
+        print("  Similar wording: " + ", ".join(near) + " (your CV uses another form; use the ad's exact word)")
     print("  Add the missing ones you genuinely have, using the job ad's exact wording.")
 
 
@@ -422,15 +425,21 @@ def cmd_cv(cfg, tracker, args):
         data_path = cfg["_root"] / data_path
     if args.action == "import":
         return _cv_import(cfg, tracker, args, master_path)
-    data = cvbuild.load(data_path)
+    try:
+        data = cvbuild.load(data_path)
+        cvbuild.check_text(data)
+        master = cvbuild.load(master_path)
+        cvbuild.check_text(master)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
     if data_path.resolve() != master_path.resolve():
-        problems = cvbuild.fact_check(data, cvbuild.load(master_path))
+        problems = cvbuild.fact_check(data, master)
         if problems and not args.skip_fact_check:
             print("Fact check FAILED - the tailored CV says things your master CV doesn't:")
             for pr in problems:
                 print(f"  - {pr}")
             raise SystemExit("Fix the tailored cv.yaml (reword only, never invent), or --skip-fact-check if it's true.")
-        print("Fact check passed: no numbers, employers, titles, dates or certifications beyond your master CV.")
+        print("Fact check passed: no numbers, skills, tools, employers, titles, dates or certifications beyond your master CV.")
     name = re.sub(r"\W+", "_", data["name"]).strip("_")
     role = re.sub(r"\W+", "_", (data.get("headline") or "CV").split("|")[0].strip()).strip("_")
     out = Path(args.out) if args.out else (data_path.parent / f"{name}_{role}_CV.pdf" if data_path != master_path
@@ -470,13 +479,15 @@ def _cv_import(cfg, tracker, args, master_path):
     for level, title, detail in res.checks:
         if level != "OK":
             print(f"  [{level}] {title}: {detail}")
-    master = cvbuild.flatten(cvbuild.load(master_path))
-    extra = sorted(n for n in cvbuild._numbers(res.text) - cvbuild._numbers(master)
-                   if not re.fullmatch(r"20\d\d|\d{1,2}", n))
+    try:
+        master = cvbuild.load(master_path)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
+    extra = cvbuild.extra_numbers(res.text, master) + cvbuild.extra_tools(res.text, master)
     if extra and not args.skip_fact_check:
-        print("Fact check FAILED - numbers in this PDF that your master CV doesn't have: " + ", ".join(extra[:15]))
+        print("Fact check FAILED - numbers or tools in this PDF that your master CV doesn't have: " + ", ".join(extra[:15]))
         raise SystemExit("Fix the wording in Overleaf, or add the fact to cv.yaml first if it is true.")
-    print("Fact check passed: no numbers beyond your master CV.")
+    print("Fact check passed: no numbers or known tools beyond your master CV.")
     if not args.job:
         return
     row = tracker.get(args.job)
@@ -503,9 +514,10 @@ def _cv_import(cfg, tracker, args, master_path):
 
 def cmd_cover(cfg, tracker, args):
     from . import coverletter, cvbuild
-    master = cvbuild.load(cfg["_root"] / "cv.yaml")
     data_path = Path(args.data)
-    try:  # PDF, DOCX and text, named <Name>_Cover_Letter_<Company>, next to the cover.yaml
+    try:
+        master = cvbuild.load(cfg["_root"] / "cv.yaml")
+        # PDF, DOCX and text, named <Name>_Cover_Letter_<Company>, next to the cover.yaml
         result = coverletter.build(cvbuild.load(data_path), master, data_path.parent, channel(cfg),
                                    save_data=False, skip_fact_check=args.skip_fact_check)
     except ValueError as ex:

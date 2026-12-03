@@ -54,6 +54,12 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - `hunter forget <id>`: remove a job you haven't acted on, with its folder when it holds only the saved ad.
 
 ### Fixed
+- The fact check now catches skills and known tools that aren't in the master CV, and plain one- and two-digit numbers.
+  It no longer reads "47 Kubernetes" as 47k, or a time zone such as GMT+5:45 as a claim. `hunter cv import` also checks
+  for tools. (#1)
+- `cv-check` and the dashboard point out missing keywords your CV has in another form ("onboard" for "onboarding"). (#2)
+- `cv build`, `cv tex` and `cover build` explain an unquoted colon or broken YAML in one line instead of a Python
+  traceback, and also check competencies, skills and certifications. (#3)
 - Adding a job from a site that shows a bot check (Dubizzle's "Pardon Our Interruption", Cloudflare, Incapsula,
   DataDome) no longer saves the check page as the job. The dashboard says so and switches to the Paste job
   description tab with the link kept.

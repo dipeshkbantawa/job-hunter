@@ -381,6 +381,7 @@ function atsBox(a) {
       " Keywords from this ad: ", atsChip(a), a.keywords != null ? el("span", {class: "muted"}, " (" + a.have.length + " of " + (a.have.length + a.missing.length) + ")") : null),
     a.issues.length ? el("div", {class: "muted"}, a.issues.join("; ")) : null,
     a.missing.length ? el("div", {class: "kw"}, el("span", {class: "muted"}, "Missing: "), ...a.missing.slice(0, 20).map(t => el("span", {class: "chip bad"}, t))) : null,
+    a.similar?.length ? el("div", {class: "muted"}, "Your CV uses another form of: " + a.similar.join(", ") + ". Use the ad's exact word.") : null,
     a.have.length ? el("div", {class: "kw"}, el("span", {class: "muted"}, "Found: "), ...a.have.slice(0, 20).map(t => el("span", {class: "chip good"}, t))) : null,
     a.missing.length ? el("div", {class: "muted"}, "Add only the missing terms you genuinely have, in the ad's wording.") : null);
 }

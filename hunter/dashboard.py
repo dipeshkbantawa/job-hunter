@@ -71,12 +71,14 @@ def _ats_check(path: Path):
 def _ats(cv: Path, kind: str, description: str, skills):
     """ATS format score of the CV you'd send, plus how many of the ad's keywords that CV contains."""
     score, issues, text = _ats_check(cv)
-    out = {"score": score, "cv": kind, "file": cv.name, "issues": issues, "keywords": None, "have": [], "missing": []}
+    out = {"score": score, "cv": kind, "file": cv.name, "issues": issues, "keywords": None, "have": [], "missing": [],
+           "similar": []}
     if description and text:
         gap = atscheck.keyword_gap(text, [description], skills)
         if gap:
             out["have"] = [t for t, _, ok in gap if ok]
             out["missing"] = [t for t, _, ok in gap if not ok]
+            out["similar"] = [t for t in out["missing"] if atscheck.similar_term(t, text)]
             out["keywords"] = round(100 * len(out["have"]) / len(gap))
     return out
 
