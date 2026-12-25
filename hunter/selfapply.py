@@ -32,12 +32,12 @@ CAPTCHA = re.compile(r"recaptcha|hcaptcha|captcha-delivery|challenges\.cloudflar
 SKIP_FRAMES = re.compile(CAPTCHA.pattern + r"|linkedin\.com|doubleclick|googletagmanager|facebook\.com", re.I)
 # Only answered from what the candidate saved in My answers, and not written to submitted.md.
 PERSONAL = re.compile(r"gender|pronoun|\brace\b|racial|ethnic|hispanic|latin[oex]?\b|disabilit|veteran|\bsexual|orientation|lgbt|"
-                      r"transgender|religio|marital|date of birth|birth ?date|\bdob\b|\bage\b|health|medical|pregnan", re.I)
+                      r"transgender|religio|marital|date of birth|birth ?date|\bdob\b|\bage\b|health|medical|pregnan|distinguished service", re.I)
 # Typed by the candidate in the browser window only, never through the dashboard.
 SECRET = re.compile(r"password|passcode|verification code|one.?time code|passport (no|num)|social security|\bssn\b|"
                     r"national id|citizenship (no|num)|tax (id|file)|\biban\b|bank account|account number|routing", re.I)
 PAYMENT = re.compile(r"card number|\bcvv\b|\bcvc\b|expiry date|card holder", re.I)
-NOT_ME = re.compile(r"refer|emergency|manager|supervisor|recruiter|preferred|pronounce|how did you|sponsor|agency", re.I)
+NOT_ME = re.compile(r"refer|relative|relationship|spouse|\bfather|\bmother|\bparent|guardian|emergency|manager|supervisor|recruiter|preferred|pronounce|how did you|sponsor|agency", re.I)
 COUNTRY = re.compile(r"^(your |current |home )*country\b|country (of residence|where you (live|reside))", re.I)
 LETTER = re.compile(r"cover.?letter|motivation|message to (the )?(hiring|employer|company)|interest (in )?working", re.I)
 AUTOFILL_BOX = re.compile(r"auto-?fill|auto-?complete|easy apply|parse", re.I)
@@ -126,7 +126,7 @@ def classify(f: dict) -> str:
         return "payment"
     if f.get("secret") or SECRET.search(text):
         return "secret"
-    return "personal" if PERSONAL.search(f"{text} {f.get('desc', '')}") else ""
+    return "personal" if PERSONAL.search(f"{text} {f.get('desc', '')} {myanswers.asked(f)}") else ""
 
 
 def one_needed(fields: list) -> None:
@@ -145,7 +145,7 @@ def one_needed(fields: list) -> None:
 
 def suggest(f: dict, kit: dict) -> tuple:
     """(value, where it came from) for an empty field, or ('', '')."""
-    label, kind = f["label"], f["kind"]
+    label, kind = myanswers.asked(f) if myanswers.english(f) else f["label"], f["kind"]
     if f["value"]:
         return "", ""
     if f["care"] or kind == "checkbox":
@@ -211,7 +211,7 @@ class Application:
     # -- called from the web server --
     def snapshot(self) -> dict:
         with self.lock:
-            return {**self.view, "code": self.code, "job": self.job, "details": self.kit["details"],
+            return {**self.view, "code": self.code, "no_answers": not any(myanswers.load(self.cfg["_root"]).values()), "job": self.job, "details": self.kit["details"],
                     "files": {k: self.kit[k].name for k in ("cv", "cover") if self.kit[k]}}
 
     def do(self, action: str, **args):
@@ -432,8 +432,8 @@ class Application:
             if state:
                 self.view.update(state=state, message=message)
             self.view.update(url=self.page.url, fields=[
-                {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error")}
-                | {"options": [o["text"] for o in f.get("options") or []], "keep": myanswers.rememberable(f)} for f in self.fields],
+                {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error", "help")}
+                | {"english": myanswers.english(f), "options": [o["text"] for o in f.get("options") or []], "keep": myanswers.rememberable(f)} for f in self.fields],
                 buttons={"next": self.next["text"] if self.next else "", "submit": self.submit["text"] if self.submit else ""},
                 notices=self.notices, captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
 
@@ -481,7 +481,7 @@ class Application:
             self.page.wait_for_timeout(250)
             found = self._options(f)
             loc.press("Escape", timeout=1000)
-            if 0 < len(found) <= 80:
+            if 0 < len(found) <= 300:  # a list of countries fits
                 self.lists[f["id"]] = [{"id": "", "text": o["text"]} for o in found if o["text"]]
             f["options"] = self.lists.get(f["id"], [])
         except Exception:
@@ -605,7 +605,10 @@ class Application:
                 value = "Ticked" if f["value"] else "Not ticked"
             else:
                 value = f["value"]
-            rows.append({"page": page, "label": f"{f['question']}: {f['label']}" if f.get("question") else f["label"], "value": value, "kind": f["kind"],
+            label = f"{f['question']}: {f['label']}" if f.get("question") else f["label"]
+            if myanswers.english(f) and myanswers.asked(f) not in label:
+                label = f"{myanswers.asked(f)} ({label})"
+            rows.append({"page": page, "label": label, "value": value, "kind": f["kind"],
                          "required": f["required"], "personal": f["care"] == "personal", "missing": f["required"] and not f["value"] and f["care"] != "secret"})
         return rows
 

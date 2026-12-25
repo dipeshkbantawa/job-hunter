@@ -101,7 +101,7 @@ dialog textarea.letter{font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-s
 dialog .actions .sp{flex:1}
 .cover .row{margin:6px 0 0}
 .afield{border-top:1px solid var(--line);padding:9px 0}.afield .q{font-size:13px;font-weight:550}
-.afield label.confirm{margin:0}.afield label.keep{display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:12px;color:var(--muted)}.afield label.keep input{width:auto;margin:0}.afield .note{color:var(--warn);font-size:12.5px;margin-top:4px}.afield .row{margin:4px 0 0;font-size:12.5px}
+.afield label.confirm{margin:0}.afield label.keep{display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:12px;color:var(--muted)}.afield label.keep input{width:auto;margin:0}.afield .small{font-size:12.5px;color:var(--muted);margin:2px 0 6px}.afield .note{color:var(--warn);font-size:12.5px;margin-top:4px}.afield .row{margin:4px 0 0;font-size:12.5px}
 dialog .okbox{background:var(--good-bg);color:var(--good);border-radius:6px;padding:8px 10px;margin:10px 0}
 dialog .actions{flex-wrap:wrap;align-items:center}dialog details{margin:10px 0;font-size:13px}dialog summary{cursor:pointer}
 .review{font-size:13px;margin:10px 0}.review th{position:static;width:42%;color:var(--text)}.review td{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -381,6 +381,8 @@ async function openMyAnswers() {
   const countries = el("input", {type: "text", placeholder: "e.g. Nepal", value: m.work_countries.join(", ")});
   const privacy = el("input", {type: "checkbox"});
   privacy.checked = m.accept_privacy;
+  const refuse = el("input", {type: "checkbox"});
+  refuse.checked = m.refuse_optional;
   const kept = Object.entries(m.remembered).map(([q, a]) => {
     const line = el("div", {class: "row"}, el("button", {onclick: () => { forget.add(q); line.remove(); }}, "Forget"), el("span", {}, q), el("b", {}, a.length > 80 ? a.slice(0, 80) + "…" : a));
     return line;
@@ -388,11 +390,13 @@ async function openMyAnswers() {
   const save = el("button", {class: "primary", onclick: async () => {
     save.disabled = true;
     const [r, out] = await postJSON("/api/my-answers", {answers: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])),
-      work_countries: countries.value, accept_privacy: privacy.checked, forget: [...forget]});
+      work_countries: countries.value, accept_privacy: privacy.checked, refuse_optional: refuse.checked, forget: [...forget]});
     save.disabled = false;
     if (!r.ok) return toast(out.error || "Could not save: " + r.status, 7000);
     dlg.close();
-    toast($("applydlg").open ? "Saved. Click Read the form to use them on this form." : "Saved. Self apply will use them.", 5000);
+    const s = applyNow;
+    if ($("applydlg").open && s?.state === "ready" && !Object.keys(applyDirty).length) { toast("Saved. Filling them in now.", 4000); return applyDo(s, "read"); }
+    toast($("applydlg").open ? "Saved. Click Update the form, then Read the form, to use them here." : "Saved. Self apply will use them.", 5000);
   }}, "Save");
   dlg.className = "wide";
   dlg.replaceChildren(el("h3", {}, "My answers"),
@@ -403,13 +407,14 @@ async function openMyAnswers() {
     el("h4", {}, "Personal questions (optional)"),
     el("p", {class: "muted", style: "font-size:12.5px"}, "Employers ask these for diversity reports. You may always choose Prefer not to say."),
     el("div", {class: "grid2"}, ...m.topics.filter(t => t.personal).map(row)),
-    el("label", {class: "confirm"}, privacy, el("span", {}, "Accept applicant privacy notices, and consent to the use of my diversity answers, for me. You can open each notice before you send. Other declarations and marketing boxes stay yours to tick.")),
-    kept.length ? el("h4", {}, "Remembered from forms") : null, ...kept,
+    el("label", {class: "confirm"}, privacy, el("span", {}, "Accept applicant privacy notices, and consent to the use of my diversity answers, for me. You can open each notice before you send. Background checks, other declarations and marketing boxes stay yours to answer.")),
+    el("label", {class: "confirm"}, refuse, el("span", {}, "Say no to consents marked optional, for me: talent pools, job alerts, sharing with other companies, recorded interviews. The employer then considers you only for the job you applied to.")),
+    ...(kept.length ? [el("h4", {}, "Remembered from forms"), ...kept] : []),
     el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), save));
   dlg.showModal();
 }
 // Self apply: the server fills the form in a visible browser window; every answer is checked here before one click on Send.
-let applyTimer = null, applySeen = "", applyDirty = {}, applyKeep = new Set();
+let applyNow = null, applyTimer = null, applySeen = "", applyDirty = {}, applyKeep = new Set();
 const APPLY_BUSY = ["opening", "busy", "sending"];
 const canSelfApply = j => ["new", "saved", "evaluated"].includes(j.status) && /^https?:/.test(j.url);
 async function startApply(j, btn) {
@@ -460,7 +465,8 @@ function applyField(f, s) {
   const tags = [f.required ? el("span", {class: "chip " + (need ? "warn" : "")}, need ? "needs your answer" : "required") : null,
     f.care === "personal" ? el("span", {class: "chip info", title: "Only filled with what you saved in My answers"}, "personal: your choice") : null,
     f.source && cur && !(f.id in applyDirty) ? el("span", {class: "chip good"}, "from " + f.source) : null];
-  const title = el("div", {class: "q"}, el("span", {}, f.label || "Unlabelled question"), ...tags.filter(Boolean).flatMap(t => [" ", t]));
+  const brief = f.english && f.english.length > 700 ? f.english.slice(0, 700) + "…" : f.english;
+  const title = el("div", {class: "q"}, el("span", {style: "white-space:pre-line"}, brief || f.label || "Unlabelled question"), ...tags.filter(Boolean).flatMap(t => [" ", t]));
   const links = (f.links || []).filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, "Read: " + (l.text || l.url)));
   let input;
   if (f.care === "secret" || f.care === "payment") input = el("div", {class: "muted"}, f.care === "payment" ? "Asks for payment details. Self apply won't send this form." : "Type this one yourself in the browser window.");
@@ -498,7 +504,9 @@ function applyField(f, s) {
   }
   if (f.source === "where you said you can work" && /^no\b/i.test(cur) && /work/i.test(f.label) && !/sponsor/i.test(f.label))
     f = {...f, note: "This job seems to need the right to work there. A No usually means they can't hire you, so check the ad before you spend time on it."};
-  return el("div", {class: "afield"}, title, input, keep, links.length ? el("div", {class: "row"}, ...links) : null,
+  const original = brief && !f.label.includes(brief) ? el("details", {class: "small"}, el("summary", {}, "Full text in both languages"), el("div", {style: "white-space:pre-line"}, f.label + "\n\n" + f.english)) : null;
+  const help = !f.english && f.help ? el("div", {class: "small", style: "white-space:pre-line"}, f.help.length > 400 ? f.help.slice(0, 400) + "…" : f.help) : null;
+  return el("div", {class: "afield"}, title, original, help, input, keep, links.length ? el("div", {class: "row"}, ...links) : null,
     f.note || f.error ? el("div", {class: "note"}, f.note || "The site says: " + f.error) : null);
 }
 function copyDetails(s) {
@@ -515,6 +523,7 @@ function openOther(s, open) {
   return box;
 }
 function drawApply(s) {
+  applyNow = s;
   const dlg = $("applydlg");
   if (s.state === "none") return dlg.close();
   const top = dlg.scrollTop, busy = APPLY_BUSY.includes(s.state);
@@ -558,7 +567,8 @@ function drawApply(s) {
       say(s.message, "next"), s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window.", "warnbox") : null,
       el("div", {class: "muted", style: "font-size:12.5px"}, "Form: ", el("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.url.replace(/^https?:\/\//, "").slice(0, 90)), ". Page " + s.page + ". Change anything here; it's typed into the form when you continue. Nothing is sent before the final check. ",
         "If you type in the browser window instead, click Read the form."),
-      el("div", {class: "row"}, el("button", {onclick: openMyAnswers}, "My answers"), el("span", {class: "muted", style: "font-size:12.5px"}, "Save answers that every form asks for, such as gender or how you heard about the job.")),
+      s.no_answers ? say("You haven't saved any standard answers yet, so these questions are empty. Fill in My answers once: it completes this form and the next ones.", "warnbox") : null,
+      el("div", {class: "row"}, el("button", {class: s.no_answers ? "primary" : "", onclick: openMyAnswers}, "My answers"), el("span", {class: "muted", style: "font-size:12.5px"}, "Save answers that every form asks for, such as gender or how you heard about the job.")),
       ...s.fields.map(f => applyField(f, s)),
       s.notices.length ? el("div", {class: "row"}, el("span", {class: "muted"}, "Notices on this page:"), ...s.notices.filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.text || l.url))) : null,
       openOther(s, false), copyDetails(s),

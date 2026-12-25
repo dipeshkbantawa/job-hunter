@@ -55,8 +55,16 @@ frameNo => {
     return parts[0] || around(e, [e], [clean(e.innerText)]) || clean(e.getAttribute("placeholder")) || clean(e.name);
   }
   const star = /\s*[*✱]\s*/g;
+  // The small print of one question, one paragraph per line. Section headings such as "[ Consent ]" belong to the next question.
+  function helpOf(e, group) {
+    const mine = (e.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => /desc|help|hint/i.test(id)).map(id => e.getRootNode().getElementById?.(id)).filter(Boolean);
+    let from = mine[0];
+    for (let p = up(e), i = 0; !from && p && i < 9 && p !== document.body && !inside(p).some(c => !group.includes(c)); p = up(p), i++)
+      from = [...p.querySelectorAll("[class*=description],[id$=description],[class*=help-text],[class*=helper]")].find(n => shown(n) && !contains(n, e));
+    return (from?.innerText || "").split("\n").map(clean).filter(t => t && !/^\[.*\]$/.test(t)).join("\n").slice(0, 5000);
+  }
   const errorOf = e => clean(byIds(e, e.getAttribute("aria-errormessage"))) || (e.getAttribute("aria-invalid") === "true" ? "needs attention" : "");
-  const base = (e, label) => ({id: tag(e), label: clean(label.replace(star, " ")).slice(0, 400),
+  const base = (e, label, group) => ({id: tag(e), label: clean(label.replace(star, " ")).slice(0, 400), help: helpOf(e, group || [e]),
     required: !!(e.required || e.getAttribute("aria-required") === "true" || /[*✱]/.test(label)),
     desc: clean([e.name, e.id, e.getAttribute("autocomplete"), e.getAttribute("placeholder")].filter(Boolean).join(" ")).toLowerCase(),
     invalid: !!(e.matches(":invalid") || e.getAttribute("aria-invalid") === "true"), error: errorOf(e)});
@@ -76,7 +84,7 @@ frameNo => {
         ? byIds(box, box.getAttribute("aria-labelledby")) || clean(box.getAttribute("aria-label")) || clean(box.querySelector("legend")?.innerText) : "";
       const label = legend || around(e, group, options.map(o => o.text)) || clean(e.name);
       const on = group.findIndex(c => c.tagName === "INPUT" ? c.checked : c.getAttribute("aria-checked") === "true");
-      fields.push({...base(e, label), kind: "choice", options, value: on < 0 ? "" : options[on].text, required: group.some(c => c.required) || /[*✱]/.test(label)});
+      fields.push({...base(e, label, group), kind: "choice", options, value: on < 0 ? "" : options[on].text, required: group.some(c => c.required) || /[*✱]/.test(label)});
       continue;
     }
     done.add(e);

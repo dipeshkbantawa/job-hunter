@@ -28,7 +28,7 @@ FIELD_RULES = [  # first match wins, so specific rules come before generic ones
     ("notice_period", r"notice"),
     ("salary_expectation", r"salary|compensation|\bctc\b|expected.?pay"),
     ("location", r"location|\bcity\b|where.*based|current.?address"),
-    ("full_name", r"full.?name|\bname\b"),
+    ("full_name", r"full.?name|^(?!.*\b(relatives?|spouse|father|mother|parents?|guardian|emergency|referrer)\b).*\bname\b"),
 ]
 
 DESCRIBE_JS = """el => {

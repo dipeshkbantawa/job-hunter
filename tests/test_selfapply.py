@@ -155,6 +155,40 @@ class Rules(unittest.TestCase):
         for not_yours in ("I certify this is true and accept the privacy policy", "Keep me in the talent community under the privacy policy", "I agree to use only my own words"):
             self.assertEqual(said(not_yours, kind="checkbox", **yes), "", not_yours)
 
+    def test_questions_in_korean_with_english_beside_them(self):
+        mine = {"answers": {"nationality": "Nepalese, Nepali, Nepal", "relatives": "No", "korea_official": "No", "korea_veteran": "No"},
+                "work_countries": ["Nepal"], "accept_privacy": True, "refuse_optional": True, "remembered": {}}
+        job = {"company": "coupang", "url": "https://www.coupang.jobs/en/jobs/1"}
+
+        def field(label, english, *options, required=True):
+            f = {"label": label, "help": english, "kind": "combobox" if options else "text", "options": [{"text": o} for o in options], "value": "", "desc": "", "required": required}
+            return {**f, "care": classify(f)}
+        said = lambda *a: myanswers.answer(field(*a), mine, job)[0]
+        yes_no = ("네 / Yes", "아니오/No")
+        self.assertEqual(said("1. 국적이 어떻게 되십니까?", "1. What is your nationality?", "South Korea", "Nepal", "Niger"), "Nepal")
+        self.assertEqual(said("2. 비자가 필요합니까?", "2. Do you require a visa to legally work in Korea?", *yes_no), "네 / Yes")
+        relatives = ("1. 친인척이 전혀 없습니다.", "1. I understand that working with Relatives in the group can potentially create conflicts of interest. " + "Such a situation requires approval. " * 6
+                     + "I hereby confirm that I DO NOT have any Relatives working in any company within the Coupang Group;", "예 없습니다 / True", "아니오 있습니다 / False")
+        self.assertEqual(said(*relatives), "예 없습니다 / True")
+        mine["answers"]["relatives"] = "Yes"
+        self.assertEqual(said(*relatives), "아니오 있습니다 / False")
+        self.assertEqual(said("1. 취업심사대상자에 해당합니까?", "1. Are you a person subject to employment screening?", "해당 없음 / Not Applicable", "해당함 / Yes, I require employment screening"), "해당 없음 / Not Applicable")
+        self.assertEqual(said("2. 동의합니다.", "2. If you are a person subject to employment screening, do you agree?", "동의함 / Agree", "동의하지 않음 / Do Not Agree"), "")
+        veteran = ("대상자(보훈)에 해당하십니까?", "Are you eligible under the Act on Persons of Distinguished Service to the State?", *yes_no)
+        self.assertEqual((said(*veteran), field(*veteran)["care"]), ("아니오/No", "personal"))
+        self.assertEqual(said("개인정보를 수집합니다.", "We collect minimal personal information to assist you.", "확인 / Acknowledged"), "확인 / Acknowledged")
+        self.assertEqual(said("Document Policy", "", "확인\xa0/ Acknowledged"), "확인\xa0/ Acknowledged")
+        self.assertEqual(said("I certify that my answers are true", "", "Acknowledged"), "")  # a declaration, not a notice
+        optional = ("5. (선택) 채용알림", "5. (Optional) We will send recruitment notifications.", "동의함 / Agree to receive them", "동의하지 않음 / Do not agree to receive them")
+        self.assertEqual(said(*optional), optional[3])
+        self.assertFalse(myanswers.rememberable(field(*optional)))
+        required = ("1. (필수) 배경 조회", "1. (Required) Your name is collected for background and reference checks.", "동의함 / Agree")
+        self.assertEqual(said(*required), "")
+        kit = {"mine": mine, "job": job, "answers": {}, "letter": "", "cover": None, "values": {"full_name": "Alex Doe"}}
+        self.assertEqual(selfapply.suggest(field("- 친인척의 이름 / Name of Relative(s):", ""), kit)[0], "")
+        self.assertEqual(selfapply.suggest(field("이름 / Name", ""), kit)[0], "Alex Doe")
+        self.assertEqual(myanswers.english(field("How did you hear about us?", "Pick one")), "")
+
     def test_saving_answers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

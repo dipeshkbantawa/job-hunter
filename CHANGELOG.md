@@ -15,12 +15,17 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   about the job, whether you know someone there, gender, ethnicity, veteran status and other personal questions, and an
   option to accept applicant privacy notices. Self apply uses them, matching each form's own choices, and
   **Remember for next time** saves any other answer. They stay in `data/apply-answers.yaml`, which git ignores.
+- Self apply reads forms written in another language with English beside it, such as Korean ones: it shows the English
+  first and matches your saved answers to it. My answers covers relatives at the company and two South Korean legal
+  questions, and can say no to optional consents (talent pools, job alerts, recorded interviews) for you. Consents to
+  background checks are always left to you. Saving My answers fills the open form straight away.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
   built the letter.
 
 ### Fixed
+- Autofill no longer types your own name into a relative's, parent's or emergency contact's name box.
 - Pages opened by `apply`, `update-cv` and Self apply fill the whole browser window.
 
 ## [0.6.0] - 2026-12-03
