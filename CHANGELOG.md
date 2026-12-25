@@ -5,6 +5,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
+  and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
   built the letter.
 

@@ -16,7 +16,9 @@ agent) do the judgment work through the modes in `modes/`, routed by the `/job-h
 | `data/pipeline.md` | Inbox of URLs the candidate found | Candidate |
 
 ## Hard rules
-1. **Never submit an application, send a message or email, or click Apply/Submit/Send.** You draft; the candidate sends.
+1. **Never submit an application without the candidate's yes for that exact application**, given in chat after you
+   showed the final answers and files (`modes/submit.md`). One yes covers one application. Never tick consent boxes
+   unasked. Never send messages or emails: you draft; the candidate sends.
 2. **Never invent facts.** Every claim, number, title, date, employer, certification and skill in a CV, letter,
    answer or message must come from `cv.yaml`, `profile.md` or `story-bank.md`. Rewording real experience in the
    job ad's vocabulary is good; adding experience is forbidden. `cv build` and `cover build` run a fact check: never

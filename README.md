@@ -4,7 +4,7 @@ A local job-search system for **Remote, Australia, New Zealand, South Korea, Dub
 
 - **Python does the mechanical work:** finding jobs, tracking them, checking postings are still open, building ATS-safe PDFs and fact-checking them.
 - **Claude Code does the judgment work** through the `/job-hunter` skill: is this job worth it, a tailored CV, a cover letter, form answers, messages and interview prep.
-- **You decide and press Submit.** Nothing is ever submitted or sent for you.
+- **You decide what gets sent.** `hunter apply` never submits. In Claude Code, Claude can click Send on one application at a time, only after showing you the final answers and getting your yes.
 
 > Apply better to fewer. Every fact comes from your own CV, and a check stops anything that doesn't.
 
@@ -38,7 +38,7 @@ search / inbox / add  ->  live check  ->  evaluate (1-5)  ->  tailor CV + cover 
 | **cv-check / update-cv** | `cv-check` gives the ATS score and keyword gaps against your jobs. `update-cv` attaches the newest CV on each career site and can fill the open form with your basic details or one experience, qualification or certificate; you click Save. `profile-kit` is a page with copy buttons for anything it can't fill. |
 
 ### What it will not do
-- **Submit an application or send a message.** It drafts and fills; you press Submit and Send.
+- **Submit an application without your yes, or send a message.** It drafts and fills; you approve each application, and you send messages yourself.
 - **Invent anything.** Tailored CVs and letters can only reword `cv.yaml`, and the build refuses new facts.
 - **Scrape LinkedIn or Indeed, autofill their application forms, or solve CAPTCHAs.** You log in once in the tool's browser (`data/browser-profile`) and it remembers you.
 

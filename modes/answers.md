@@ -1,6 +1,6 @@
 # Mode: answers (application form)
 
-Draft answers for the application form. **The user submits; you never click Submit.**
+Draft answers for the application form. **Never click Submit in this mode;** see `modes/submit.md`.
 
 1. Get the questions: read `applications/<id>-<slug>/questions.md` if `hunter apply` saved one, or ask the user to
    paste them, or list the visible ones from the page they share.
