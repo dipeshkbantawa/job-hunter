@@ -128,6 +128,17 @@ class Feeds(unittest.TestCase):
         self.assertEqual(self.feed(ads, sources.himalayas, "network engineer")[1]["worldwide"], "true")
 
 
+class VisaWording(unittest.TestCase):
+    def status(self, text):
+        return matcher.visa_status(Job("lever", "Engineer", "Acme", "https://a.example/1", description=text))
+
+    def test_preferring_people_without_a_visa_need_is_not_an_offer(self):
+        self.assertEqual(self.status("OKX will be prioritising applicants who have a current right to work in Singapore, and do not require "
+                                     "OKX's sponsorship of a visa. Who We Are"), "")
+        self.assertEqual(self.status("This role is open to visa sponsorship and relocation assistance.")[:4], "visa")
+        self.assertIn("visa", self.status("You do not need to live here yet. We offer visa sponsorship."))
+
+
 class HandAdded(unittest.TestCase):
     def test_a_search_keeps_jobs_added_by_hand(self):
         with tempfile.TemporaryDirectory() as d:

@@ -101,6 +101,7 @@ VISA_NO = re.compile(
     r"|외국인\s*(?:지원\s*)?불가|내국인\s*(?:만|한정)", re.I)
 VISA_YES = re.compile(
     r"visa\s+sponsorship\s+(?:is\s+)?(?:available|provided|offered|possible|support)"
+    r"|open\s+to\s+(?:visa\s+sponsor|sponsoring)"
     r"|(?:we|will|can|able to|happy to|willing to)\s+(?:\w+\s+){0,2}sponsor"
     r"|sponsor(?:ship)?\s+(?:for|of)\s+(?:a\s+|an\s+|your\s+)?(?:work\s+|employment\s+)?(?:visa|permit|pass)"
     r"|(?:employment\s+pass|work\s+visa|work\s+permit)\s+(?:sponsorship|support|assistance)"
@@ -124,6 +125,10 @@ OPEN_INTL = re.compile(  # accepts people moving in, without promising support
     r"|international (?:candidates|applicants)|candidates from (?:abroad|overseas|any country)"
     r"|foreign(?:ers|\s+nationals|\s+candidates|\s+applicants|\s+workers)\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)"
     r"|open to foreigners|외국인\s*(?:지원\s*가능|가능|환영|우대|채용)", re.I)
+
+NOT_NEEDING_VISA = re.compile(  # "we prioritise applicants who do not require our sponsorship of a visa" is not an offer
+    r"(?:\b(?:do|does|will|would)\s+not|\b(?:don|doesn|won)['’]t|\bwithout)\s+(?:\w+\s+){0,3}?(?:requir|need)\w*"
+    r"\s+(?:[\w'’]+\s+){0,4}?(?:sponsor\w*|visa)(?:\s+(?:of|for)\s+(?:a|an|your|the)?\s*(?:\w+\s+)?visas?)?", re.I)
 
 KOREAN_REQ = re.compile(
     r"(?:native|fluent|fluency|business[- ]level|proficient|proficiency)\s+(?:\w+\s+){0,3}korean"
@@ -150,6 +155,7 @@ def visa_status(job) -> str:
     text = re.sub(r"\s+", " ", job.description.replace("\xa0", " "))
     if VISA_NO.search(text):
         return "no"
+    text = NOT_NEEDING_VISA.sub(" ", text)
     visa, reloc = bool(VISA_YES.search(text)), bool(RELOC_YES.search(text))
     if visa or reloc:
         return "visa+relocation" if visa and reloc else "visa" if visa else "relocation"
