@@ -1,5 +1,5 @@
 // Reads an application form: its questions, buttons and notices. Changes nothing except adding data-jh ids,
-// which selfapply.py uses to find the same element again. Looks inside open shadow roots too.
+// which selfapply.py uses to find the same element again (the random start keeps ids of different pages apart). Looks inside open shadow roots too.
 frameNo => {
   const clean = t => (t || "").replace(/\s+/g, " ").trim();
   const up = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null);
@@ -8,7 +8,7 @@ frameNo => {
     for (const e of root.querySelectorAll("*")) { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); }
   })(document);
   const tag = e => {
-    if (!e.hasAttribute("data-jh")) { window.__jhNext = (window.__jhNext || 0) + 1; e.setAttribute("data-jh", "f" + frameNo + "x" + window.__jhNext); }
+    if (!e.hasAttribute("data-jh")) { window.__jhNext = (window.__jhNext || Math.floor(Math.random() * 1e6) * 1000) + 1; e.setAttribute("data-jh", "f" + frameNo + "x" + window.__jhNext); }
     return e.getAttribute("data-jh");
   };
   const shown = e => {
@@ -85,7 +85,7 @@ frameNo => {
       let box = up(e); while (box && box.tagName !== "FIELDSET" && role(box) !== "group") box = up(box);
       const q = box ? clean(box.querySelector("legend")?.innerText) || byIds(box, box.getAttribute("aria-labelledby")) : "";
       const holder = e.labels?.[0] || up(e);
-      fields.push({...base(e, label), kind: "checkbox", question: q === label ? "" : clean(q.replace(star, " ")).slice(0, 300), links: linksIn(holder),
+      fields.push({...base(e, label), kind: "checkbox", group: e.name || "", question: q === label ? "" : clean(q.replace(star, " ")).slice(0, 300), links: linksIn(holder),
         value: (e.tagName === "INPUT" ? e.checked : e.getAttribute("aria-checked") === "true") ? "yes" : ""});
     } else if (e.tagName === "SELECT") {
       const options = [...e.options].filter(o => !o.disabled && clean(o.text) && (o.value || !/^(select|choose|please|-)/i.test(clean(o.text))));

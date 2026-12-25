@@ -267,7 +267,7 @@ def _context(p, cfg):
     opts = cfg.get("browser") or {}
     profile_dir = cfg["_root"] / "data" / "browser-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
-    kwargs = {"headless": False, "viewport": None, "args": ["--start-maximized"]}
+    kwargs = {"headless": False, "no_viewport": True, "args": ["--start-maximized"]}
     if opts.get("channel"):          # "chrome" or "msedge" = use your installed browser
         kwargs["channel"] = opts["channel"]
     return p.chromium.launch_persistent_context(str(profile_dir), **kwargs)

@@ -17,13 +17,13 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import profilekit
+from . import profilekit, sources
 from .browser import FIELD_RULES, _context, _profile_values, hand_only, letter_text, match_answer, parse_answers
 
 SCAN_JS = Path(__file__).with_name("formscan.js").read_text(encoding="utf-8")
 OPTIONS_JS = """() => { const out = []; (function walk(r) { for (const e of r.querySelectorAll('*')) {
   if (e.getAttribute('role') === 'option' && e.getClientRects().length) {
-    if (!e.hasAttribute('data-jh')) { window.__jhNext = (window.__jhNext || 0) + 1; e.setAttribute('data-jh', 'opt' + window.__jhNext); }
+    if (!e.hasAttribute('data-jh')) { window.__jhNext = (window.__jhNext || Math.floor(Math.random() * 1e6) * 1000) + 1; e.setAttribute('data-jh', 'opt' + window.__jhNext); }
     out.push({id: e.getAttribute('data-jh'), text: e.innerText.replace(/\\s+/g, ' ').trim()}); }
   if (e.shadowRoot) walk(e.shadowRoot); } })(document); return out.slice(0, 400); }"""
 
@@ -68,6 +68,45 @@ def form_url(url: str) -> str:
     return url
 
 
+# Sites that only list jobs. Their own apply step often wants an account, so look for the employer's form instead.
+LISTING = re.compile(r"(^|\.)(jobicy|weworkremotely|remoteok|remotive|arbeitnow|himalayas)\.(com|io|app|co\.uk)$", re.I)
+SUFFIX = {"inc", "ltd", "llc", "gmbh", "limited", "corp", "co", "pty", "technologies", "technology", "software"}
+
+
+def is_listing(url: str) -> bool:
+    return bool(LISTING.search(urlparse(url).hostname or ""))
+
+
+def employer_forms(title: str, company: str) -> list:
+    """[{text, url}] for jobs with exactly this title on the employer's public Greenhouse, Ashby or Lever board."""
+    words = lambda t: re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).split()
+    name = words(company)
+    while len(name) > 1 and name[-1] in SUFFIX:
+        name.pop()
+    found = []
+    for slug in dict.fromkeys(["".join(name), "-".join(name)] if name else []):
+        for board, url in (("greenhouse", f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"),
+                           ("ashby", f"https://api.ashbyhq.com/posting-api/job-board/{slug}"),
+                           ("lever", f"https://api.lever.co/v0/postings/{slug}?mode=json")):
+            try:
+                data = sources._get(url).json()
+            except Exception:
+                continue  # no such board
+            for j in data if isinstance(data, list) else data.get("jobs", []):
+                if words(j.get("title") or j.get("text")) != words(title) or j.get("isListed") is False:
+                    continue
+                where = j.get("location") or (j.get("categories") or {}).get("location") or ""
+                where = where.get("name", "") if isinstance(where, dict) else where
+                link = j.get("absolute_url") or j.get("jobUrl") or j.get("hostedUrl") or ""
+                if board == "greenhouse" and not (urlparse(link).hostname or "").endswith("greenhouse.io"):
+                    link = f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={j['id']}"  # the form without the employer's page around it
+                if link.startswith("https://") and link not in [f["url"] for f in found]:
+                    found.append({"text": f"{j.get('title') or j.get('text')} ({where or board})", "url": link})
+        if found:
+            break
+    return found
+
+
 def pick(value: str, options: list) -> str:
     """The option meaning `value`: the same text, or the only one starting with it ('No' for 'No, I don't')."""
     want = " ".join(value.lower().split())
@@ -87,6 +126,20 @@ def classify(f: dict) -> str:
     if f.get("secret") or SECRET.search(text):
         return "secret"
     return "personal" if PERSONAL.search(f"{text} {f.get('desc', '')}") else ""
+
+
+def one_needed(fields: list) -> None:
+    """In a "tick all that apply" list, sites mark every box as required, but one tick is enough."""
+    groups = {}
+    for f in fields:
+        if f["kind"] == "checkbox" and f.get("group"):
+            groups.setdefault(f["group"], []).append(f)
+    for boxes in groups.values():
+        need = any(f["required"] for f in boxes) and not any(f["value"] for f in boxes)
+        for i, f in enumerate(boxes if len(boxes) > 1 else []):
+            f["required"] = need and i == 0
+            if need and i == 0:
+                f["note"] = "Tick at least one in this list."
 
 
 def suggest(f: dict, kit: dict) -> tuple:
@@ -139,7 +192,7 @@ class Application:
         self.queue = queue.Queue()
         self.lock = threading.Lock()
         self.view = {"state": "opening", "message": "Opening the form in a browser window…", "fields": [], "buttons": {},
-                     "notices": [], "problems": [], "page": 1, "url": job["url"]}
+                     "notices": [], "choices": [], "page": 1, "url": job["url"]}
         self.fields, self.frames, self.earlier, self.attached, self.notes, self.searches = [], {}, [], {}, {}, {}
         self.sources, self.lists = {}, {}
         self.review, self.shot, self.clicked = None, b"", False
@@ -222,11 +275,11 @@ class Application:
             try:
                 getattr(self, "_do_" + action)(**args)
             except Stop as ex:
-                self._set("unclear" if self.clicked else "ready", str(ex))
+                self._set("unclear" if self.clicked else "ready" if self.fields else "needs_form", str(ex))
             except Exception as ex:
                 if not self.ctx.pages:
                     continue  # the idle branch reports the closed window
-                self._set("unclear" if self.clicked else "ready", "That step didn't work: " + str(ex).splitlines()[0][:200])
+                self._set("unclear" if self.clicked else "ready" if self.fields else "needs_form", "That step didn't work: " + str(ex).splitlines()[0][:200])
 
     @property
     def page(self):
@@ -236,22 +289,50 @@ class Application:
         return pages[-1]
 
     def _open(self):
-        page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        """Start at the employer's own form when the job came from a listing site and exactly one form matches."""
+        url, forms = self.job["url"], []
+        if is_listing(url):
+            self._set("opening", "Looking for the employer's own form…")
+            forms = employer_forms(self.job["title"], self.job["company"])
+        if len(forms) > 1:
+            return self._set("needs_form", f"{self.job['company']} has {len(forms)} jobs with this title. Choose the right one.", choices=forms)
+        self._go(forms[0]["url"] if forms else url)
+
+    def _do_open(self, url=""):
+        url = url.strip()
+        if not re.match(r"https?://[^/\s]+\.[^/\s]+", url):
+            raise Stop("That isn't a web address. Copy the whole address of the form, starting with https://.")
+        if hand_only(url):
+            raise Stop("LinkedIn, Indeed and Glassdoor don't allow automation. Apply there by hand, using Copy details.")
+        self._go(url)
+
+    def _go(self, url):
+        self.earlier, self.fields, self.review = [], [], None
+        page = self.ctx.pages[-1] if self.ctx.pages else self.ctx.new_page()
+        self._set("busy", "Opening the form in the browser window…", choices=[])
         try:
-            page.goto(form_url(self.job["url"]), wait_until="domcontentloaded", timeout=45000)
+            page.goto(form_url(url), wait_until="domcontentloaded", timeout=45000)
             self._settle()
         except Stop:
             raise
         except Exception as ex:
-            return self._set("ready", f"The page didn't open ({str(ex).splitlines()[0][:120]}). Open the form in the browser window, then click Read the form.")
+            return self._set("needs_form", f"The page didn't open ({str(ex).splitlines()[0][:120]}). Open the form in the browser window, then click Read the form.")
         self._guard_site()
         self._scan()
         kinds = [f["kind"] for f in self.fields]
         if "file" in kinds or (len(kinds) >= 3 and any("email" in f["desc"] + f["label"].lower() for f in self.fields)):
             return self._propose()
         self.fields = []
-        self._set("needs_form", self._wall() or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
+        self._set("needs_form", self._wall() or (self._listing_help() if is_listing(self.page.url) else "") or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
                   "Then click Read the form.", fields=[], buttons={}, url=self.page.url)
+
+    def _listing_help(self) -> str:
+        return (f"{urlparse(self.page.url).hostname} only lists this job, and I couldn't find the employer's form by myself. Open the posting in your "
+                "normal browser, click Apply until you reach the employer's own form, copy its address and paste it below.")
+
+    def _signin(self) -> bool:
+        """A sign-in or sign-up page: it asks for a password but not for a CV or a written answer."""
+        return any(f.get("type") == "password" for f in self.fields) and not any(f["kind"] in ("file", "textarea") for f in self.fields)
 
     def _settle(self, longest=8.0):
         """Wait until the number of form controls stops changing."""
@@ -315,6 +396,7 @@ class Application:
             notices += got["links"]
             alerts += got["alerts"]
             texts.append(got["text"])
+        one_needed(fields)
         self.fields, self.text, self.alerts = fields, "\n".join(texts), alerts
         labels = {f["label"].lower() for f in fields}
         submit = [b for b in buttons if SUBMIT.search(b["text"])]
@@ -351,6 +433,11 @@ class Application:
     def _propose(self):
         """Fill what the CV, answers and letter already answer, then show the whole form."""
         self._guard_site()
+        if self._signin():
+            self.fields = []
+            return self._show("needs_form", "This is a sign-in page, not the application form, so nothing was typed. " + (
+                self._listing_help() if is_listing(self.page.url) else
+                "If the employer needs an account, sign in yourself in the browser window, open the form, then click Read the form."))
         combos = [f for f in self.fields if f["kind"] == "combobox" and not f["value"] and not f["care"]]
         for f in combos[:25]:
             if f["id"] not in self.lists:
@@ -612,7 +699,7 @@ class Application:
                                  "browser window and your email, then click Check result, or mark the job as applied if it went through.")
 
 
-BUSY = {"read": "Reading the form…", "fill": "Putting your answers in the form…", "next": "Going to the next page…", "edit": "Reading the form…",
+BUSY = {"open": "Opening the form…", "read": "Reading the form…", "fill": "Putting your answers in the form…", "next": "Going to the next page…", "edit": "Reading the form…",
         "review": "Preparing the final check…", "send": "Sending. Don't close the browser window…", "close": "Closing…"}
 
 

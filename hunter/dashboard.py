@@ -377,6 +377,7 @@ def make_handler(cfg, tracker, token):
                     if action not in selfapply.BUSY:
                         raise ValueError("Unknown step.")
                     args = {"review": str(body.get("review") or "")} if action == "send" else \
+                        {"url": str(body.get("url") or "")} if action == "open" else \
                         {"values": body.get("values") if isinstance(body.get("values"), dict) else {}} if action in ("fill", "next", "review") else {}
                     now.do(action, **args)
                     return self._send(200, now.snapshot())

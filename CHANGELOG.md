@@ -9,10 +9,15 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   cover letter, lists every question for you to check or complete, and sends once, when you click Send after the final
   check. Then it marks the job applied and saves the answers as `submitted.md`. It never ticks consent boxes, answers
   personal questions, solves CAPTCHAs or sends a form that asks for payment. Works without Claude.
+- Self apply opens the employer's own form for jobs found through listing sites (Jobicy, We Work Remotely, Remote OK,
+  Remotive, Arbeitnow, Himalayas), lets you paste a form's address, and no longer mistakes a sign-in page for the form.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
   built the letter.
+
+### Fixed
+- Pages opened by `apply`, `update-cv` and Self apply fill the whole browser window.
 
 ## [0.6.0] - 2026-12-03
 ### Added

@@ -455,6 +455,14 @@ function copyDetails(s) {
     ...s.details.map(([k, v]) => el("div", {class: "row"}, el("button", {onclick: () => copyText(v, k + " copied")}, "Copy"), el("b", {}, k),
       el("span", {class: "muted"}, v.length > 70 ? v.slice(0, 70) + "…" : v))));
 }
+function openOther(s, open) {
+  const url = el("input", {type: "url", placeholder: "https://… the employer's form", "aria-label": "Address of the application form"});
+  const go = el("button", {onclick: () => url.value.trim() ? applyDo(s, "open", {url: url.value}) : url.focus()}, "Open this form");
+  url.onkeydown = e => { if (e.key === "Enter") go.click(); };
+  const box = el("details", {}, el("summary", {}, "Use a different form link"), el("div", {class: "row"}, url, go));
+  if (open) box.setAttribute("open", "");
+  return box;
+}
 function drawApply(s) {
   const dlg = $("applydlg");
   if (s.state === "none") return dlg.close();
@@ -476,7 +484,9 @@ function drawApply(s) {
   else if (s.state === "closed") kids.push(say(s.message, "warnbox"), copyDetails(s), el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Done")));
   else if (s.state === "sent") kids.push(say(s.message, "okbox"), el("p", {class: "muted"}, "The job is marked as applied, and your answers are saved in its folder as submitted.md. Look for a confirmation email."),
     el("div", {class: "actions"}, stop, el("button", {class: "primary", onclick: () => { applyDo(s, "close"); dlg.close(); }}, "Done")));
-  else if (s.state === "needs_form") kids.push(say(s.message, "warnbox"), copyDetails(s),
+  else if (s.state === "needs_form") kids.push(say(s.message, "warnbox"),
+    ...s.choices.map(c => el("div", {class: "row"}, el("button", {onclick: e => { e.currentTarget.disabled = true; applyDo(s, "open", {url: c.url}); }}, c.text))),
+    openOther(s, !s.choices.length), copyDetails(s),
     el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, true)));
   else if (s.state === "unclear") kids.push(say(s.message, "warnbox"), copyDetails(s),
     el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Check result", "read", null, true)));
@@ -484,7 +494,7 @@ function drawApply(s) {
     const v = s.review, missing = v.rows.filter(r => r.missing), pages = Math.max(...v.rows.map(r => r.page), 1);
     const send = el("button", {class: "primary", disabled: "", onclick: () => { send.disabled = true; applyDo(s, "send", {review: v.code}); }}, "Send application");
     const ok = el("input", {type: "checkbox", onchange: () => { send.disabled = !ok.checked; }});
-    kids.push(el("div", {class: "next"}, "Final check. Sending to ", el("b", {}, s.job.company), " for ", el("b", {}, s.job.title), " through " + v.site + "."),
+    kids.push(el("div", {class: "next"}, "Final check. Sending to ", el("b", {}, s.job.company), " for ", el("b", {}, s.job.title), " through " + v.site + ". ", el("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, "Open the page")),
       missing.length ? say("Still empty but required: " + missing.map(r => r.label).join("; ") + ". The site will probably refuse the form.", "warnbox") : null,
       s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window before you send.", "warnbox") : null,
       el("table", {class: "review"}, ...v.rows.map(r => el("tr", {}, el("th", {}, (pages > 1 ? r.page + ". " : "") + r.label),
@@ -495,11 +505,11 @@ function drawApply(s) {
   } else {
     kids.push(s.job.rating != null && s.job.rating < 4 ? say("You rated this job " + s.job.rating.toFixed(1) + ". Below 4.0 the advice is to skip it, unless you have a specific reason.", "warnbox") : null,
       say(s.message, "next"), s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window.", "warnbox") : null,
-      el("div", {class: "muted", style: "font-size:12.5px"}, "Page " + s.page + ". Change anything here; it's typed into the form when you continue. Nothing is sent before the final check. ",
+      el("div", {class: "muted", style: "font-size:12.5px"}, "Form: ", el("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.url.replace(/^https?:\/\//, "").slice(0, 90)), ". Page " + s.page + ". Change anything here; it's typed into the form when you continue. Nothing is sent before the final check. ",
         "If you type in the browser window instead, click Read the form."),
       ...s.fields.map(f => applyField(f, s)),
       s.notices.length ? el("div", {class: "row"}, el("span", {class: "muted"}, "Notices on this page:"), ...s.notices.filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.text || l.url))) : null,
-      copyDetails(s),
+      openOther(s, false), copyDetails(s),
       el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, false, "Read the page again, after changes in the browser window"),
         act("Update the form", "fill", values), s.buttons.next ? act("Next page", "next", values, true) : null, s.buttons.submit ? act("Review and send", "review", values, true) : null));
   }

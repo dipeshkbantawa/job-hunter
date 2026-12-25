@@ -5,6 +5,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from hunter import selfapply
 from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick
@@ -56,6 +57,8 @@ const one=()=>{app.innerHTML='<h2>Easy Apply</h2><x-box kind=text label="First n
 const two=()=>{app.innerHTML='<h2>Preliminary questions</h2><x-box kind=check label="I confirm everything is true*"></x-box><button onclick="done()">Submit</button>';};
 const done=()=>fetch('/count',{method:'POST',body:'{}'}).then(()=>{history.pushState({},'','/success');app.innerHTML='All good';});one();
 </script>"""
+LOGIN = """<form><label>Email<input type=email name=email></label><label>Password<input type=password name=pw></label>
+<label><input type=checkbox name=rememberme>Remember me</label><button>Continue</button></form>"""
 PAY = """<form><label>Full name<input name=name></label><label>Email<input name=email></label><label>CV<input type=file name=cv></label>
 <label>Card number<input name=card></label><button>Submit application</button></form>"""
 
@@ -88,11 +91,35 @@ class Rules(unittest.TestCase):
         for plain in ("Years of experience", "Message", "Current company", "Languages"):
             self.assertEqual(care(plain), "", plain)
 
+    def test_one_tick_is_enough_in_a_list(self):
+        box = lambda value="", group="os[]": {"kind": "checkbox", "group": group, "required": True, "value": value}
+        required = lambda fields: selfapply.one_needed(fields) or [f["required"] for f in fields]
+        self.assertEqual(required([box(), box(), box()]), [True, False, False])
+        self.assertEqual(required([box(), box("yes")]), [False, False])
+        self.assertEqual(required([box(group="terms"), box(group="privacy")]), [True, True])  # separate consents all count
+
     def test_form_url(self):
         self.assertEqual(form_url("https://jobs.ashbyhq.com/acme/123?x=1"), "https://jobs.ashbyhq.com/acme/123/application")
         self.assertEqual(form_url("https://jobs.lever.co/acme/123/apply"), "https://jobs.lever.co/acme/123/apply")
         self.assertEqual(form_url("https://acme.recruitee.com/o/engineer"), "https://acme.recruitee.com/o/engineer/c/new")
         self.assertEqual(form_url("https://example.com/jobs/1"), "https://example.com/jobs/1")
+
+    def test_employer_forms(self):
+        class Reply:
+            def __init__(self, data): self.data = data
+            def json(self): return self.data
+        job = lambda i, title, url: {"id": i, "title": title, "absolute_url": url, "location": {"name": "Remote"}}
+        boards = {"https://boards-api.greenhouse.io/v1/boards/acme/jobs": Reply({"jobs": [
+            job(1, "Cloud Engineer", "https://job-boards.greenhouse.io/acme/jobs/1"), job(2, "Senior Cloud Engineer", "https://job-boards.greenhouse.io/acme/jobs/2"),
+            job(3, "IT Admin", "https://acme.com/careers?gh_jid=3")]})}
+        with mock.patch.object(selfapply.sources, "_get", side_effect=lambda url, params=None: boards[url]):
+            find = lambda title, company="Acme Technologies, Inc.": [f["url"] for f in selfapply.employer_forms(title, company)]
+            self.assertEqual(find("Cloud Engineer"), ["https://job-boards.greenhouse.io/acme/jobs/1"])
+            self.assertEqual(find("IT Admin"), ["https://job-boards.greenhouse.io/embed/job_app?for=acme&token=3"])
+            self.assertEqual(find("Engineer"), [])
+            self.assertEqual(find("Cloud Engineer", "Acme Bank"), [])  # another company
+        self.assertTrue(selfapply.is_listing("https://jobicy.com/jobs/1"))
+        self.assertFalse(selfapply.is_listing("https://notjobicy.com/jobs/1"))
 
 
 class Forms(unittest.TestCase):
@@ -114,7 +141,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                page = {"/one": ONE, "/two": TWO, "/pay": PAY}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
             def do_POST(self):
@@ -309,6 +336,15 @@ class Forms(unittest.TestCase):
         s = self.start("/ad")
         self.assertEqual(s["state"], "needs_form")
         self.assertIn("Read the form", s["message"])
+
+    def test_a_sign_in_page_is_not_the_form(self):
+        s = self.start("/login")
+        self.assertEqual((s["state"], s["fields"]), ("needs_form", []))
+        self.assertEqual(self.do("read")["state"], "needs_form")
+        self.assertIn("sign-in page", self.applying.current.snapshot()["message"])
+        self.assertIn("web address", self.do("open", url="javascript:alert(1)")["message"])
+        s = self.do("open", url=f"http://127.0.0.1:{self.site.server_port}/one")  # the employer's form, pasted in
+        self.assertEqual((s["state"], self.field(s, "Email")["value"]), ("ready", "alex@example.com"))
 
     def test_refuses_sites_that_ban_automation(self):
         self.tracker.db.execute("INSERT INTO jobs (id, title, company, url, status) VALUES ('j2', 'X', 'Y', 'https://www.linkedin.com/jobs/view/1', 'new')")
