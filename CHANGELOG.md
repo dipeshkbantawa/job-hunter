@@ -25,7 +25,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Search reads **MyCareersFuture**, Singapore's government job site. It skips ads that pay less than an Employment Pass
   needs (`search.singapore_min_pay`, S$6,000 a month from January 2027) and notes that applying there needs a Singapore
   login, so you apply on the employer's own site. Only the best 40 matches are kept (`search.singapore_max_jobs`).
-- Search covers 34 more company job boards, mostly employers with jobs in New Zealand, the UAE, Singapore and Australia.
+- Search covers 33 more company job boards, mostly employers with jobs in New Zealand, the UAE, Singapore and Australia.
 - **Job searches** also covers local job sites (Bayt, Naukrigulf, GulfTalent, Dubizzle, Trade Me,
   Michael Page, JobKorea, Wanted, Kowork, Merojob, Kumarijob) and boards that list only jobs with a visa or relocation
   (VisaSponsor.jobs, Relocate.me).
