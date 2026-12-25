@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 from hunter import atscheck, cvbuild, links
+from hunter.sources import Job
+from hunter.tracker import Tracker
 
 MASTER = {
     "name": "Alex Example", "headline": "Support Engineer",
@@ -69,6 +71,21 @@ class Searches(unittest.TestCase):
         self.assertTrue(all("f_WT=2" in x["url"] and not x["visa"] for x in out[2]["links"]))
         self.assertIn("https://au.seek.com/it-support-visa-sponsorship-jobs", [x["url"] for x in out[1]["links"]])
         self.assertEqual({r["region"] for r in out[3:]}, {"New Zealand", "Singapore", "Malaysia", "Hong Kong", "Thailand", "Philippines", "Indonesia"})
+
+
+class HandAdded(unittest.TestCase):
+    def test_a_search_keeps_jobs_added_by_hand(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Tracker(Path(d) / "jobs.db")
+            hand = Job("manual", "Support Engineer", "Acme", "https://a.example/1", "London, UK")
+            found = Job("greenhouse", "Support Engineer", "Other", "https://b.example/2", "London, UK")
+            for job in (hand, found):
+                t.upsert(job, 30, [])
+            t.prune_unplaced()
+            t.forget_new(hand.id)
+            self.assertTrue(t.has(hand.id))
+            self.assertFalse(t.has(found.id))
+            t.db.close()
 
 
 class PlainText(unittest.TestCase):

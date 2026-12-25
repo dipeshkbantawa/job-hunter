@@ -53,13 +53,14 @@ class Tracker:
         return cur.rowcount == 1
 
     def forget_new(self, job_id: str):
-        """Remove a job you haven't acted on (e.g. it now fails your filters)."""
-        self.db.execute("DELETE FROM jobs WHERE id=? AND status='new'", (job_id,))
+        """Remove a job you haven't acted on (e.g. it now fails your filters). Jobs added by hand stay."""
+        self.db.execute("DELETE FROM jobs WHERE id=? AND status='new' AND source<>'manual'", (job_id,))
         self.db.commit()
 
     def prune_unplaced(self) -> int:
-        """Drop untouched jobs that don't belong to any of your regions (e.g. found before regions were set)."""
-        n = self.db.execute("DELETE FROM jobs WHERE status='new' AND region IS NULL").rowcount
+        """Drop untouched jobs that don't belong to any of your regions (e.g. found before regions were set).
+        Jobs added by hand stay, wherever they are."""
+        n = self.db.execute("DELETE FROM jobs WHERE status='new' AND region IS NULL AND source<>'manual'").rowcount
         self.db.commit()
         return n
 

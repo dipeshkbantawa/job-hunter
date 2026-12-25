@@ -28,6 +28,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   built the letter.
 
 ### Fixed
+- `search` no longer deletes jobs you added by hand when they are outside your regions, such as an office job in London.
+- Adding a job from a site that refuses the reader ("403 Forbidden", such as Hyatt) no longer saves the error page as the job.
 - A dashboard page left open while the dashboard restarts keeps working. Before, every button answered "forbidden" until you
   reloaded the page.
 - Autofill no longer types your own name into a relative's, parent's or emergency contact's name box.

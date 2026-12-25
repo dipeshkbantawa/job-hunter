@@ -24,7 +24,7 @@ CLOSED = re.compile(
     r"|applications? (?:are|is) (?:now )?closed|job not found|page not found|vacancy (?:has )?expired", re.I)
 # bot-protection pages (Imperva, Cloudflare, DataDome, Akamai...) that stand in for the real page
 BLOCKED = re.compile(
-    r"pardon our interruption|made us think you were a bot|just a moment\.\.\.|attention required"
+    r"^\s*403 forbidden|pardon our interruption|made us think you were a bot|just a moment\.\.\.|attention required"
     r"|verify (?:that )?you are (?:a )?human|are you a robot|checking your browser|access denied"
     r"|request unsuccessful\. incapsula|please enable js and disable any ad blocker|captcha", re.I)
 
