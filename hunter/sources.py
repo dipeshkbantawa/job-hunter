@@ -209,13 +209,19 @@ def greenhouse(board):
                   _is_remote(loc, j.get("title")))
 
 
+def lever_text(j: dict) -> str:
+    """A Lever ad in full: the introduction, then its lists (tasks, requirements, benefits), then the closing notes."""
+    lists = [f"{x.get('text', '')}: {strip_html(x.get('content'))}" for x in j.get("lists") or []]
+    return "\n".join(t for t in [j.get("descriptionPlain") or "", *lists, j.get("additionalPlain") or ""] if t.strip())
+
+
 def lever(company):
     for j in _get(f"https://api.lever.co/v0/postings/{company}", {"mode": "json"}).json():
         cats = j.get("categories") or {}
         loc = cats.get("location", "")
         yield Job("lever", j.get("text", ""), company, j.get("hostedUrl", ""), loc,
                   to_date(j.get("createdAt")), [cats.get("team", ""), cats.get("commitment", "")],
-                  j.get("descriptionPlain", ""), _is_remote(loc, j.get("workplaceType")))
+                  lever_text(j), _is_remote(loc, j.get("workplaceType")))
 
 
 def ashby(company):

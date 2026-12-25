@@ -110,6 +110,15 @@ class Feeds(unittest.TestCase):
             jobs = list(sources.smartrecruiters("acme", ["IT"], ["New Zealand"]))
         self.assertEqual([(j.url, j.location) for j in jobs], [("https://s.example/2", "Auckland, New Zealand")])
 
+    def test_lever_ads_include_their_requirements(self):
+        ad = {"text": "Support Engineer", "hostedUrl": "https://l.example/1", "categories": {"location": "Brisbane"}, "descriptionPlain": "About us.",
+              "lists": [{"text": "What we need", "content": "<li>BGP &amp; MPLS</li><li>CCNA</li>"}], "additionalPlain": "We sponsor visas."}
+        with mock.patch.object(sources, "_get") as get:
+            get.return_value.json.return_value = [ad, {"text": "Bare", "hostedUrl": "https://l.example/2"}]
+            full, bare = sources.lever("acme")
+        self.assertEqual(full.description, "About us.\nWhat we need: BGP & MPLS CCNA\nWe sponsor visas.")
+        self.assertEqual(bare.description, "")
+
     def test_himalayas_keeps_jobs_open_to_the_home_country(self):
         ads = {"jobs": [{"title": "Network Engineer", "guid": "https://h.example/1", "locationRestrictions": ["India", "Nepal"]},
                         {"title": "Network Engineer", "guid": "https://h.example/2", "locationRestrictions": []}]}

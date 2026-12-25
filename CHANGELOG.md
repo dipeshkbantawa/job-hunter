@@ -36,6 +36,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ### Fixed
 - Dashboard: loads much faster with many jobs; keyword matches are remembered until your CV or the ad changes.
+- Search reads the whole ad on Lever company pages. It used to miss the requirements, so good matches scored too low.
 - Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
 - Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
   only the newest page of all jobs, which almost never had a match.

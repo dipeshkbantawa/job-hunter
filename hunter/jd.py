@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .sources import HEADERS, TIMEOUT, strip_html, to_date
+from .sources import HEADERS, TIMEOUT, lever_text, strip_html, to_date
 
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/130.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"}
@@ -65,8 +65,7 @@ def _ats_api(url: str, gh_board: str = ""):
                 return Posting(url, live="closed", reason="Lever says the job no longer exists")
             j = r.json()
             return Posting(url, j.get("text", ""), parts[0], (j.get("categories") or {}).get("location", ""),
-                           j.get("descriptionPlain", "") + "\n" + "\n".join(
-                               strip_html(l.get("content")) for l in j.get("lists") or []),
+                           lever_text(j),
                            to_date(j.get("createdAt")), "live", "Lever API")
         if u.netloc == "jobs.ashbyhq.com" and len(parts) >= 2:
             r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{parts[0]}", headers=HEADERS,
