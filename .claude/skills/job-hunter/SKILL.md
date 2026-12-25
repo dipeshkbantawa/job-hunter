@@ -18,6 +18,7 @@ Run Python as `.venv\Scripts\python.exe -m hunter <command>` from the repo root.
 | `cover <id>` | `modes/cover.md` |
 | `answers <id>` / "help me fill this application" | `modes/answers.md` |
 | `submit <id>` / "send this application for me" | `modes/submit.md` |
+| "self apply" / "apply without Claude" | Point to **Self apply** on the job in the dashboard (`python -m hunter dashboard`). First run `modes/tailor.md`, `modes/cover.md` and `modes/answers.md` if the job has no documents. |
 | `contact <id>` / "who should I message" | `modes/contact.md` |
 | `followup` | `modes/followup.md` |
 | `interview <id>` | `modes/interview.md` |

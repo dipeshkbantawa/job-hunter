@@ -1,0 +1,685 @@
+"""Self apply: fill a job's application form in a visible browser, driven from the dashboard, without Claude.
+
+One application at a time. Nothing is sent until the candidate has reviewed the final answers in the dashboard and
+clicked Send there: `review` freezes the answers and hands out a one-use code, and `send` refuses to click if the
+code is wrong or anything on the form changed since. Checkboxes (consents, declarations) are never ticked unless the
+candidate ticks them. Personal questions are never answered for the candidate, passwords and ID or card numbers are
+never read or typed, and CAPTCHAs are left to the candidate in the browser window.
+
+Playwright's sync API must stay on one thread, so a worker thread owns the browser and takes commands from a queue.
+"""
+import queue
+import re
+import secrets
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import profilekit
+from .browser import FIELD_RULES, _context, _profile_values, hand_only, letter_text, match_answer, parse_answers
+
+SCAN_JS = Path(__file__).with_name("formscan.js").read_text(encoding="utf-8")
+OPTIONS_JS = """() => { const out = []; (function walk(r) { for (const e of r.querySelectorAll('*')) {
+  if (e.getAttribute('role') === 'option' && e.getClientRects().length) {
+    if (!e.hasAttribute('data-jh')) { window.__jhNext = (window.__jhNext || 0) + 1; e.setAttribute('data-jh', 'opt' + window.__jhNext); }
+    out.push({id: e.getAttribute('data-jh'), text: e.innerText.replace(/\\s+/g, ' ').trim()}); }
+  if (e.shadowRoot) walk(e.shadowRoot); } })(document); return out.slice(0, 400); }"""
+
+CAPTCHA = re.compile(r"recaptcha|hcaptcha|captcha-delivery|challenges\.cloudflare|arkoselabs", re.I)
+SKIP_FRAMES = re.compile(CAPTCHA.pattern + r"|linkedin\.com|doubleclick|googletagmanager|facebook\.com", re.I)
+# Never answered for the candidate: shown as theirs to answer, and not written to submitted.md.
+PERSONAL = re.compile(r"gender|pronoun|\brace\b|racial|ethnic|hispanic|latin[oex]?\b|disabilit|veteran|\bsexual|orientation|lgbt|"
+                      r"transgender|religio|marital|date of birth|birth ?date|\bdob\b|\bage\b|health|medical|pregnan", re.I)
+# Typed by the candidate in the browser window only, never through the dashboard.
+SECRET = re.compile(r"password|passcode|verification code|one.?time code|passport (no|num)|social security|\bssn\b|"
+                    r"national id|citizenship (no|num)|tax (id|file)|\biban\b|bank account|account number|routing", re.I)
+PAYMENT = re.compile(r"card number|\bcvv\b|\bcvc\b|expiry date|card holder", re.I)
+NOT_ME = re.compile(r"refer|emergency|manager|supervisor|recruiter|preferred|pronounce|how did you|sponsor|agency", re.I)
+COUNTRY = re.compile(r"^(your |current |home )*country\b|country (of residence|where you (live|reside))", re.I)
+LETTER = re.compile(r"cover.?letter|motivation|message to (the )?(hiring|employer|company)|interest (in )?working", re.I)
+AUTOFILL_BOX = re.compile(r"auto-?fill|auto-?complete|easy apply|parse", re.I)
+SUBMIT = re.compile(r"^(submit|send|apply)( now)?$|^(submit|send|complete|finish)( (my|your|the|this))?( job)? application$|"
+                    r"^submit (and|&) .{0,20}$|^apply (now )?for this (job|position|role)$", re.I)
+NEXT = re.compile(r"^(next|continue|save (and|&) (continue|next)|next step|proceed)( step| page)?\W*$", re.I)
+SUCCESS = re.compile(r"application (has been |was |is )?(successfully )?(submitted|received|sent|complete)\b|"
+                     r"(thank you|thanks) for (applying|your application|submitting)|"
+                     r"(we.ve|we have|successfully) (successfully )?(received|submitted) (your|the) application", re.I)
+SUCCESS_URL = re.compile(r"/(success|thanks?|thank[-_]you|confirmation|submitted|application[-_]complete)\b", re.I)
+WALL = re.compile(r"just a moment|verify (you are|you're) human|are you a robot|access denied|unusual traffic", re.I)
+WAITING = re.compile(r"submitting|sending|uploading|processing|please wait|loading", re.I)
+SENT_STATES = ("applied", "responded", "assessment", "interview", "offer", "hired", "rejected")
+
+
+def form_url(url: str) -> str:
+    """The address of the form itself, on job systems where it's known. Others are opened as they are."""
+    p = urlparse(url)
+    host, path = p.netloc.lower(), p.path.rstrip("/")
+    ends = {"jobs.ashbyhq.com": "/application", "jobs.lever.co": "/apply", "jobs.eu.lever.co": "/apply", "apply.workable.com": "/apply"}
+    if host in ends and path.count("/") >= 2 and not path.endswith(ends[host]):
+        return p._replace(path=path + ends[host], query="").geturl()
+    if host.endswith(".recruitee.com") and re.fullmatch(r"/o/[^/]+", path):
+        return p._replace(path=path + "/c/new", query="").geturl()
+    if host.endswith(".teamtailor.com") and re.fullmatch(r"/jobs/[^/]+", path):
+        return p._replace(path=path + "/applications/new", query="").geturl()
+    if host == "jobs.smartrecruiters.com" and "oneclick-ui" not in path:
+        return p._replace(query="oga=true").geturl()
+    return url
+
+
+def pick(value: str, options: list) -> str:
+    """The option meaning `value`: the same text, or the only one starting with it ('No' for 'No, I don't')."""
+    want = " ".join(value.lower().split())
+    texts = [o["text"] for o in options]
+    exact = [t for t in texts if t.lower() == want]
+    if exact:
+        return exact[0]
+    starts = [t for t in texts if want and re.match(re.escape(want) + r"\b", t.lower())]
+    return starts[0] if len(starts) == 1 else ""
+
+
+def classify(f: dict) -> str:
+    """'payment', 'secret', 'personal' or '' for a scanned field."""
+    text = f"{f.get('question', '')} {f['label']}"
+    if f.get("payment") or PAYMENT.search(text):
+        return "payment"
+    if f.get("secret") or SECRET.search(text):
+        return "secret"
+    return "personal" if PERSONAL.search(f"{text} {f.get('desc', '')}") else ""
+
+
+def suggest(f: dict, kit: dict) -> tuple:
+    """(value, where it came from) for an empty field, or ('', '')."""
+    label, kind = f["label"], f["kind"]
+    if f["value"] or f["care"] or kind == "checkbox":
+        return "", ""
+    desc = f"{label} | {f['desc']}".lower()
+    if kind == "file":
+        if AUTOFILL_BOX.search(desc) or re.search(r"photo|picture|image|avatar", desc):
+            return "", ""
+        if re.search(r"cover", desc):
+            return ("cover", "your cover letter") if kit["cover"] else ("", "")
+        return ("cv", "your CV") if re.search(r"resume|\bcv\b|curriculum", desc) else ("", "")
+    options = f.get("options") or []
+    question = match_answer(label, kit["answers"])
+    if question:
+        answer = kit["answers"][question]
+        answer = pick(answer, options) if options else answer
+        if answer:
+            return answer, "answers.md"
+    if kind == "textarea" or (kind == "text" and LETTER.search(label)):
+        return (kit["letter"], "your cover letter") if kit["letter"] and LETTER.search(desc) else ("", "")
+    if len(label) > 60 or NOT_ME.search(label) or kind == "choice":
+        return "", ""
+    where = [x.strip() for x in kit["values"].get("location", "").split(",") if x.strip()]
+    if COUNTRY.search(label):
+        value = where[-1] if where else ""
+    else:
+        key = next((k for k, rx in FIELD_RULES if re.search(rx, desc)), "")
+        value = kit["values"].get(key, "")
+        if key == "location" and where and (kind == "combobox" or re.search(r"\bcity\b", label, re.I)):
+            value = where[0]
+    if value and options:
+        value = pick(value, options)
+    return (value, "your CV and profile") if value else ("", "")
+
+
+class Stop(Exception):
+    """A plain-language reason to stop, shown to the candidate."""
+
+
+class Application:
+    """One application form open in the browser. All public methods except `do` and `snapshot` run on the worker."""
+
+    def __init__(self, cfg, job: dict, kit: dict, on_sent, launch=None):
+        self.cfg, self.job, self.kit, self.on_sent = cfg, job, kit, on_sent
+        self.launch = launch or _context
+        self.code = secrets.token_hex(8)
+        self.queue = queue.Queue()
+        self.lock = threading.Lock()
+        self.view = {"state": "opening", "message": "Opening the form in a browser window…", "fields": [], "buttons": {},
+                     "notices": [], "problems": [], "page": 1, "url": job["url"]}
+        self.fields, self.frames, self.earlier, self.attached, self.notes, self.searches = [], {}, [], {}, {}, {}
+        self.sources, self.lists = {}, {}
+        self.review, self.shot, self.clicked = None, b"", False
+        self.next = self.submit = None
+        self.text, self.alerts, self.notices = "", [], []
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    # -- called from the web server --
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {**self.view, "code": self.code, "job": self.job, "details": self.kit["details"],
+                    "files": {k: self.kit[k].name for k in ("cv", "cover") if self.kit[k]}}
+
+    def do(self, action: str, **args):
+        with self.lock:
+            if self.view["state"] in ("opening", "busy", "sending") and action != "close":
+                raise ValueError("Still working on the last step. Try again in a moment.")
+            if self.view["state"] == "closed" or (self.view["state"] == "sent" and action != "close"):
+                raise ValueError("This application is finished. Start it again from the job if you need to.")
+            if self.clicked and action not in ("read", "close"):  # Submit is never clicked twice on a guess
+                raise ValueError("Submit was already clicked. Check the result first.")
+            if self.view["state"] != "sent":
+                self.view.update(state="sending" if action == "send" else "busy", message=BUSY[action])
+        self.queue.put((action, args))
+
+    @property
+    def open(self) -> bool:
+        return self.thread.is_alive()
+
+    # -- worker --
+    def _set(self, state, message="", **more):
+        with self.lock:
+            self.view.update(state=state, message=message, **more)
+
+    def _run(self):
+        try:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                try:
+                    self.ctx = self.launch(p, self.cfg)
+                except Exception as ex:
+                    raise Stop("Couldn't open the browser. Close any window that `hunter apply` or Self apply left open, then try again. "
+                               f"({str(ex).splitlines()[0][:150]})")
+                try:
+                    self._open()
+                    self._loop()
+                finally:
+                    try:
+                        self.ctx.close()
+                    except Exception:
+                        pass
+        except Stop as ex:
+            self._set("closed", str(ex))
+        except Exception as ex:
+            sent = self.view["state"] == "sent"
+            if not sent:
+                self._set("closed", "Self apply stopped: " + str(ex).splitlines()[0][:200] + (
+                    ". Send was already clicked: check your email before applying again." if self.clicked else ". Nothing was sent."))
+
+    def _loop(self):
+        while True:
+            try:
+                action, args = self.queue.get(timeout=1)
+            except queue.Empty:
+                try:  # keeps the browser's events moving, and notices a closed window
+                    self.page.wait_for_timeout(50)
+                except Exception:
+                    if not self.ctx.pages:
+                        if self.view["state"] != "sent":
+                            self._set("closed", "The browser window was closed. " + (
+                                "Send was already clicked: check your email before applying again." if self.clicked else "Nothing was sent."))
+                        return
+                continue
+            if action == "close":
+                if self.view["state"] != "sent":
+                    self._set("closed", "Send was already clicked: check your email before applying again." if self.clicked
+                              else "Closed. Nothing was sent.")
+                return
+            try:
+                getattr(self, "_do_" + action)(**args)
+            except Stop as ex:
+                self._set("unclear" if self.clicked else "ready", str(ex))
+            except Exception as ex:
+                if not self.ctx.pages:
+                    continue  # the idle branch reports the closed window
+                self._set("unclear" if self.clicked else "ready", "That step didn't work: " + str(ex).splitlines()[0][:200])
+
+    @property
+    def page(self):
+        pages = self.ctx.pages
+        if not pages:
+            raise Stop("The browser window was closed.")
+        return pages[-1]
+
+    def _open(self):
+        page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        try:
+            page.goto(form_url(self.job["url"]), wait_until="domcontentloaded", timeout=45000)
+            self._settle()
+        except Stop:
+            raise
+        except Exception as ex:
+            return self._set("ready", f"The page didn't open ({str(ex).splitlines()[0][:120]}). Open the form in the browser window, then click Read the form.")
+        self._guard_site()
+        self._scan()
+        kinds = [f["kind"] for f in self.fields]
+        if "file" in kinds or (len(kinds) >= 3 and any("email" in f["desc"] + f["label"].lower() for f in self.fields)):
+            return self._propose()
+        self.fields = []
+        self._set("needs_form", self._wall() or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
+                  "Then click Read the form.", fields=[], buttons={}, url=self.page.url)
+
+    def _settle(self, longest=8.0):
+        """Wait until the number of form controls stops changing."""
+        last, same, end = None, 0, time.time() + longest
+        while time.time() < end:
+            self.page.wait_for_timeout(400)
+            n = 0
+            for fr in self.page.frames:
+                try:
+                    n += fr.locator("input, textarea, select, button").count()
+                except Exception:
+                    pass
+            same = same + 1 if n == last else 0
+            last = n
+            if same >= 3 and n:
+                return
+
+    def _guard_site(self):
+        if hand_only(self.page.url):
+            raise Stop("This form is on LinkedIn, Indeed or Glassdoor, which don't allow automation. Apply there by hand, using Copy details.")
+
+    def _wall(self) -> str:
+        """A message if the site is asking for proof of a human, else ''."""
+        try:
+            frames = [f.url for f in self.page.frames]
+            if any("captcha-delivery" in u for u in frames) or WALL.search(self.page.title() or ""):
+                return ("This site is checking that you're human. Solve it in the browser window, then click Read the form. "
+                        "If it keeps blocking, apply in your normal browser with Copy details.")
+        except Exception:
+            pass
+        return ""
+
+    def _scan(self):
+        self.frames, fields, buttons, notices, alerts, texts = {}, [], [], [], [], []
+        for n, fr in enumerate(self.page.frames):
+            if SKIP_FRAMES.search(fr.url or ""):
+                continue
+            try:
+                got = fr.evaluate(SCAN_JS, n)
+            except Exception:
+                continue
+            for f in got["fields"]:
+                self.frames[f["id"]] = fr
+                for o in f.get("options") or []:
+                    if o["id"]:
+                        self.frames[o["id"]] = fr
+                f["care"] = classify(f)
+                if f["care"] in ("secret", "payment"):
+                    f["value"] = ""
+                if f["kind"] == "file" and f["id"] in self.attached and not f["value"]:
+                    f["value"] = self.attached[f["id"]]  # some sites empty the box once they have the file
+                if f["kind"] == "combobox":
+                    f["options"] = self.lists.get(f["id"], [])
+                if f["value"] and self.notes.get(f["id"], "").startswith("Searched for"):
+                    self.notes.pop(f["id"])  # chosen since
+                f["note"], f["source"] = self.notes.get(f["id"], ""), self.sources.get(f["id"], "")
+            for b in got["buttons"]:
+                self.frames[b["id"]] = fr
+            fields += got["fields"]
+            buttons += got["buttons"]
+            notices += got["links"]
+            alerts += got["alerts"]
+            texts.append(got["text"])
+        self.fields, self.text, self.alerts = fields, "\n".join(texts), alerts
+        labels = {f["label"].lower() for f in fields}
+        submit = [b for b in buttons if SUBMIT.search(b["text"])]
+        nxt = [b for b in buttons if NEXT.search(b["text"]) and b["text"].lower() not in labels]
+        named = [b for b in submit if "application" in b["text"].lower()]  # not a newsletter's Submit in the page footer
+        self.submit = (named or submit or [None])[-1]
+        self.next = nxt[-1] if nxt and not submit else None
+        self.notices = notices[:12]
+
+    def _captcha(self) -> bool:
+        """True if a CAPTCHA the candidate has to act on is showing (the small reCAPTCHA badge doesn't count)."""
+        for fr in self.page.frames:
+            if CAPTCHA.search(fr.url or ""):
+                try:
+                    box = fr.frame_element().bounding_box()
+                    badge = fr.frame_element().evaluate("e => !!e.closest('.grecaptcha-badge')")
+                    if box and box["width"] > 150 and box["height"] > 60 and not badge and box["y"] >= 0:
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def _show(self, state="ready", message=""):
+        """Publish the form. With state=None the step is still running, so the state and message stay as they are."""
+        with self.lock:
+            if state:
+                self.view.update(state=state, message=message)
+            self.view.update(url=self.page.url, fields=[
+                {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error")}
+                | {"options": [o["text"] for o in f.get("options") or []]} for f in self.fields],
+                buttons={"next": self.next["text"] if self.next else "", "submit": self.submit["text"] if self.submit else ""},
+                notices=self.notices, captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
+
+    def _propose(self):
+        """Fill what the CV, answers and letter already answer, then show the whole form."""
+        self._guard_site()
+        combos = [f for f in self.fields if f["kind"] == "combobox" and not f["value"] and not f["care"]]
+        for f in combos[:25]:
+            if f["id"] not in self.lists:
+                self._read_list(f)
+        used = set()
+        for f in list(self.fields):
+            value, source = suggest(f, self.kit)
+            if f["kind"] == "file" and value in used:  # the CV goes in one place
+                continue
+            if value:
+                self._put(f, value)
+                self.sources[f["id"]] = source
+                used.add(value if f["kind"] == "file" else "")
+        self._scan()
+        blanks = sum(1 for f in self.fields if f["required"] and not f["value"] and f["care"] != "secret")
+        self._show(message=f"{blanks} required question{'s' if blanks != 1 else ''} still need{'s' if blanks == 1 else ''} your answer." if blanks
+                   else "Everything required is filled in. Check each answer.")
+
+    def _loc(self, fid):
+        return self.frames[fid].locator(f'[data-jh="{fid}"]').first
+
+    def _options(self, f):
+        try:
+            return self.frames[f["id"]].evaluate(OPTIONS_JS)
+        except Exception:
+            return []
+
+    def _read_list(self, f):
+        """Open a dropdown once to learn its choices, then close it."""
+        try:
+            loc = self._loc(f["id"])
+            loc.click(timeout=3000)
+            self.page.wait_for_timeout(250)
+            found = self._options(f)
+            loc.press("Escape", timeout=1000)
+            if 0 < len(found) <= 80:
+                self.lists[f["id"]] = [{"id": "", "text": o["text"]} for o in found if o["text"]]
+            f["options"] = self.lists.get(f["id"], [])
+        except Exception:
+            pass
+
+    def _put_combo(self, f, value) -> str:
+        loc, frame = self._loc(f["id"]), self.frames[f["id"]]
+        loc.click(timeout=5000)
+        self.page.wait_for_timeout(250)
+        found = self._options(f)
+        same = lambda options: next((o["text"] for o in options if o["text"].lower() == value.lower()), "")
+        choice = same(found)  # exact only: "Lalitpur" must not become "Lalitpur, Uttar Pradesh, India"
+        typed = ""
+        if not choice and loc.evaluate("e => e.tagName") == "INPUT":
+            typed = self.searches.get(f["id"], "") if any(o["text"] == value for o in self.lists.get(f["id"], [])) else ""
+            typed = typed or value
+            loc.fill("")
+            loc.press_sequentially(typed, delay=30)
+            for _ in range(10):  # lists that search a server take a moment
+                self.page.wait_for_timeout(350)
+                found = self._options(f)
+                choice = same(found)
+                if choice:
+                    break
+        if choice:
+            target = next(o for o in found if o["text"] == choice)
+            frame.locator(f'[data-jh="{target["id"]}"]').first.click(timeout=5000)
+            self.page.wait_for_timeout(200)
+            return ""
+        if typed and found:  # near matches, such as two cities with one name: the candidate chooses
+            self.lists[f["id"]] = [{"id": "", "text": o["text"]} for o in found[:80] if o["text"]]
+            self.searches[f["id"]] = typed
+        loc.press("Escape", timeout=1000)
+        if typed and found:
+            loc.fill("")
+            return f"Searched for “{typed}”. Choose the right one from the list."
+        if not found and typed:  # a plain text box that only looks like a dropdown
+            loc.fill(value)
+            return "The site showed no list for this one: check it in the browser window."
+        return "Not one of the choices. Pick one from the list."
+
+    def _put(self, f, value: str):
+        """Put one answer in the form. Problems become a note beside the question."""
+        fid, kind, note = f["id"], f["kind"], ""
+        self.sources.pop(fid, None)
+        try:
+            if f["care"] in ("secret", "payment"):
+                note = "Type this one yourself in the browser window."
+            elif kind == "file":
+                path = self.kit.get(value) if value in ("cv", "cover") else None
+                if path:
+                    self._loc(fid).set_input_files(str(path))
+                    self.attached[fid] = path.name
+                    self.page.wait_for_timeout(1200)
+                elif not value:
+                    self._loc(fid).set_input_files([])
+                    self.attached.pop(fid, None)
+            elif kind == "checkbox":
+                want, loc = value == "yes", self._loc(fid)
+                if (loc.evaluate("e => e.tagName === 'INPUT' ? e.checked : e.getAttribute('aria-checked') === 'true'")) != want:
+                    try:
+                        loc.click(timeout=2500)
+                    except Exception:
+                        loc.evaluate("e => e.click()")  # the real box is often hidden under a styled one
+            elif kind == "choice":
+                option = next((o for o in f["options"] if o["text"] == value), None)
+                if option:
+                    try:
+                        self._loc(option["id"]).click(timeout=2500)
+                    except Exception:
+                        self._loc(option["id"]).evaluate("e => e.click()")
+                elif value:
+                    note = "Not one of the choices."
+            elif kind == "select":
+                if value:
+                    self._loc(fid).select_option(label=next((o["text"] for o in f["options"] if o["text"] == value), value), timeout=3000)
+                else:
+                    self._loc(fid).select_option(index=0, timeout=3000)
+            elif kind == "combobox":
+                note = self._put_combo(f, value) if value else ""
+            else:
+                self._loc(fid).fill(value, timeout=5000)
+                self._loc(fid).evaluate("e => e.blur()")
+        except Exception as ex:
+            note = "Couldn't fill this one: do it in the browser window. (" + str(ex).splitlines()[0][:80] + ")"
+        self.notes[fid] = note
+
+    def _put_all(self, values: dict):
+        known = {f["id"]: f for f in self.fields}
+        for fid, value in (values or {}).items():
+            if fid in known and isinstance(value, str) and value != known[fid]["value"]:
+                self._put(known[fid], value.strip())
+        if values:
+            self.page.wait_for_timeout(300)
+        self._scan()
+
+    # -- commands --
+    def _do_read(self):
+        self._guard_site()
+        if self.clicked:
+            return self._outcome(self.before)
+        self._settle(4)
+        self._scan()
+        if not self.fields and not self.submit:
+            return self._show("needs_form", self._wall() or "No form found on this page yet. Open it in the browser window, then click Read the form.")
+        self._propose()
+
+    def _do_fill(self, values=None):
+        self._put_all(values)
+        self._show(message="Answers are in the form.")
+
+    def _answers(self) -> list:
+        page = len(self.earlier) + 1
+        rows = []
+        for f in self.fields:
+            if f["care"] in ("secret", "payment"):
+                value = "(not read: check it in the browser window)"
+            elif f["kind"] == "checkbox":
+                value = "Ticked" if f["value"] else "Not ticked"
+            else:
+                value = f["value"]
+            rows.append({"page": page, "label": f"{f['question']}: {f['label']}" if f.get("question") else f["label"], "value": value, "kind": f["kind"],
+                         "required": f["required"], "personal": f["care"] == "personal", "missing": f["required"] and not f["value"] and f["care"] != "secret"})
+        return rows
+
+    def _do_next(self, values=None):
+        self._put_all(values)
+        self._guard_site()
+        if not self.next:
+            raise Stop("There's no Next button on this page.")
+        answers, before = self._answers(), (self.page.url, [f["label"] for f in self.fields])
+        self._loc(self.next["id"]).click(timeout=8000)
+        for _ in range(16):
+            self.page.wait_for_timeout(500)
+            self._scan()
+            if (self.page.url, [f["label"] for f in self.fields]) != before and (self.fields or self.submit):
+                self._settle(4)
+                self._scan()
+                self.earlier.append(answers)
+                return self._propose()
+        self._show(message="The site stayed on this page. " + self._complaints())
+
+    def _complaints(self) -> str:
+        bad = [f["label"][:80] for f in self.fields if f["invalid"]]
+        found = list(dict.fromkeys(self.alerts + [f"Needs an answer: {b}" for b in bad]))[:6]
+        return "It says: " + "; ".join(found) if found else "Look at the browser window to see why."
+
+    def _do_review(self, values=None):
+        self._put_all(values)
+        self._guard_site()
+        if any(f["care"] == "payment" for f in self.fields):
+            raise Stop("This form asks for a payment. Real employers don't charge you to apply, so Self apply won't send it.")
+        if not self.submit:
+            self._show(None)
+            raise Stop("There's no Submit button on this page yet." + (" Go to the next page first." if self.next else " Check the browser window."))
+        self._show(None)
+        try:
+            self.shot = self.page.screenshot(full_page=True, type="jpeg", quality=60, timeout=15000)
+        except Exception:
+            self.shot = b""
+        rows = [r for page in self.earlier for r in page] + self._answers()
+        self.review = {"code": secrets.token_hex(8), "rows": rows, "state": self._frozen()}
+        self._set("review", "", review={"code": self.review["code"], "rows": rows, "button": self.submit["text"],
+                                        "site": urlparse(self.page.url).netloc, "shot": bool(self.shot)})
+
+    def _frozen(self):
+        return (self.page.url, self.submit and self.submit["text"], [(f["label"], f["value"]) for f in self.fields])
+
+    def _do_edit(self):
+        self.review = None
+        self._scan()
+        self._show()
+
+    def _do_send(self, review=""):
+        """The only place that clicks Submit: once, for the exact answers the candidate just reviewed."""
+        checked, self.review = self.review, None  # a review can be used once
+        if not checked or not secrets.compare_digest(str(review), checked["code"]):
+            self._show(None)
+            raise Stop("Review the answers again before sending.")
+        self._guard_site()
+        self._scan()
+        if self._frozen() != checked["state"] or any(f["care"] == "payment" for f in self.fields):
+            self._show(None)
+            raise Stop("Something on the form changed after your review, so nothing was sent. Check the answers and review again.")
+        button = self._loc(self.submit["id"])
+        try:
+            button.click(trial=True, timeout=8000)
+        except Exception:
+            self._show(None)
+            raise Stop("The Submit button can't be clicked, so nothing was sent. A cookie box may be covering it, or the site wants "
+                       "something first: look at the browser window, then review again.")
+        self.before, self.rows = (self.page.url, bool(SUCCESS.search(self.text)), set(self.alerts), self._captcha()), checked["rows"]
+        self.clicked = True
+        button.click(timeout=15000, no_wait_after=True)
+        self._outcome(self.before, 25)
+
+    def _outcome(self, before, seconds=4):
+        """Read what happened after Submit. Never clicks."""
+        end = time.time() + seconds
+        while True:
+            try:
+                self.page.wait_for_timeout(700)
+                self._scan()
+                new_text = SUCCESS.search(self.text) and not before[1]
+                if new_text or (self.page.url != before[0] and SUCCESS_URL.search(urlparse(self.page.url).path)):
+                    problem = self.on_sent(self.rows)
+                    self.clicked = False
+                    return self._set("sent", "Application sent. The site confirmed it." + (f" {problem}" if problem else ""))
+                if self._captcha() and not before[3]:
+                    return self._set("unclear", "The site is asking you to prove you're human. Solve it in the browser window; the site then "
+                                     "finishes sending. After that, click Check result.")
+                # Only a new complaint means "refused": a notice that was there before says nothing about this click.
+                refused = [a for a in self.alerts if a not in before[2] and not WAITING.search(a)] or any(f["invalid"] for f in self.fields)
+                if self.submit and self.page.url == before[0] and refused and time.time() > end - seconds + 4:
+                    self.clicked = False
+                    return self._show(message="The site did not accept the form, so it isn't sent. " + self._complaints())
+            except Stop:
+                raise
+            except Exception:
+                pass  # the page is changing
+            if time.time() > end:
+                return self._set("unclear", "Submit was clicked, but the site showed no clear confirmation. It won't be clicked again. Look at the "
+                                 "browser window and your email, then click Check result, or mark the job as applied if it went through.")
+
+
+BUSY = {"read": "Reading the form…", "fill": "Putting your answers in the form…", "next": "Going to the next page…", "edit": "Reading the form…",
+        "review": "Preparing the final check…", "send": "Sending. Don't close the browser window…", "close": "Closing…"}
+
+
+def record(folder: Path, job: dict, rows: list) -> Path:
+    """Keep what was sent in the job's folder. Personal answers are left out."""
+    path = folder / "submitted.md"
+    lines = [f"# {job['company']}: {job['title']}", f"Sent with Self apply on {datetime.now():%Y-%m-%d %H:%M}. The site confirmed it.", job["url"], ""]
+    for r in rows:
+        lines += [f"## {r['label'] or 'Unlabelled question'}", "(personal answer, not saved)" if r["personal"] and r["value"] else r["value"] or "(left empty)", ""]
+    old = path.read_text(encoding="utf-8") + "\n---\n\n" if path.exists() else ""
+    path.write_text(old + "\n".join(lines), encoding="utf-8")
+    return path
+
+
+class SelfApply:
+    """The dashboard's door to Self apply: at most one application open at a time."""
+
+    def __init__(self, cfg, launch=None):
+        self.cfg, self.launch, self.current = cfg, launch, None
+
+    def start(self, tracker, row, folder: Path, cv: Path, cover: Path) -> dict:
+        now = self.current
+        if now and now.open and now.view["state"] not in ("closed", "sent"):
+            if now.job["id"] == row["id"]:
+                return now.snapshot()
+            raise ValueError(f"Finish or close the application to {now.job['company']} first.")
+        if now and now.open:
+            now.queue.put(("close", {}))
+            now.thread.join(10)
+        if row["status"] in SENT_STATES:
+            raise ValueError(f"You already applied to this job (status: {row['status']}).")
+        if not re.match(r"https?://", row["url"] or ""):
+            raise ValueError("This job was pasted in without a link, so there's no form to open.")
+        if hand_only(row["url"]):
+            raise ValueError("LinkedIn, Indeed and Glassdoor don't allow automation. Open the posting and apply there by hand.")
+        limit = (self.cfg.get("apply") or {}).get("daily_limit", 50)
+        if limit and tracker.applied_today() >= limit:
+            raise ValueError(f"You reached today's limit of {limit} applications (apply.daily_limit in config.yaml).")
+        if not cv:
+            raise ValueError("No CV found. Build one with Quick-tailor CV, or set profile.resume in config.yaml.")
+        root = self.cfg["_root"]
+        values = _profile_values(profilekit.basics(self.cfg))
+        letter = letter_text(folder, root / "cv.yaml") if cover else ""  # only a letter that was built, so reviewed
+        names = [("full_name", "Full name"), ("email", "Email"), ("phone", "Phone"), ("location", "Location"), ("linkedin", "LinkedIn"), ("github", "GitHub"),
+                 ("current_company", "Current company"), ("current_title", "Current job title"), ("years_experience", "Years of experience"),
+                 ("notice_period", "Notice period")]
+        kit = {"values": values, "answers": parse_answers(folder / "answers.md"), "letter": letter, "cv": cv, "cover": cover,
+               "details": [[label, values[k]] for k, label in names if values.get(k)] + ([["Cover letter", letter]] if letter else [])
+               + [["CV file", str(cv)]] + ([["Cover letter file", str(cover)]] if cover else [])}
+        job = {"id": row["id"], "title": row["title"], "company": row["company"], "url": row["url"], "rating": row["rating"]}
+        db = next(r[2] for r in tracker.db.execute("PRAGMA database_list") if r[1] == "main")
+
+        def on_sent(rows) -> str:
+            from .tracker import Tracker
+            try:
+                own = Tracker(Path(db))  # SQLite connections stay on their own thread
+                own.set_status(job["id"], "applied", "Sent with Self apply; the site confirmed it")
+                own.db.close()
+                record(folder, job, rows)
+            except Exception as ex:
+                return f"The tracker wasn't updated ({ex}): set the status to applied yourself."
+            return ""
+
+        self.current = Application(self.cfg, job, kit, on_sent, self.launch)
+        return self.current.snapshot()
+
+    def get(self, code: str) -> Application:
+        if not self.current or self.current.code != code:
+            raise ValueError("That application is no longer open.")
+        return self.current

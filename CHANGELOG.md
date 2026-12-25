@@ -5,6 +5,10 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 
 ## [Unreleased]
 ### Added
+- Dashboard: **Self apply** on each job. It fills the application form in a Chrome window from your CV, answers and
+  cover letter, lists every question for you to check or complete, and sends once, when you click Send after the final
+  check. Then it marks the job applied and saves the answers as `submitted.md`. It never ticks consent boxes, answers
+  personal questions, solves CAPTCHAs or sends a form that asks for payment. Works without Claude.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have

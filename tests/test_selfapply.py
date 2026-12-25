@@ -1,0 +1,321 @@
+"""Self apply on local practice forms: it fills them, and sends only the exact answers the candidate reviewed, once."""
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from hunter import selfapply
+from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick
+from hunter.tracker import Tracker
+
+CV = """name: Alex Kumar Example
+headline: IT Manager
+location: Lalitpur, Nepal
+email: alex@example.com
+phone: "+977 9800000000"
+linkedin: linkedin.com/in/alex
+summary: Support engineer with 6+ years of experience.
+experience:
+  - {title: IT Manager, company: Example Ltd, start: May 2025, end: Present, bullets: [Ran support]}
+"""
+# One page: search dropdown, Yes/No buttons, radios, consent, personal and secret questions.
+ONE = """<form id=f novalidate><label for=n>Full name*</label><input id=n name=name required>
+<label for=e>Email*</label><input id=e type=email name=email required>
+<label for=c>Location (City)*</label><div class=select__control><span class=slot></span><input id=c role=combobox aria-autocomplete=list></div><div id=list></div>
+<div role=group aria-labelledby=rl><div id=rl>Resume/CV*</div><button type=button>Attach</button><label for=r>Attach</label><input id=r type=file name=resume></div>
+<div class=q><p>Do you need a visa?*</p><div class=yn><button type=button>Yes</button><button type=button>No</button><input type=checkbox name=visa style="display:none"></div></div>
+<fieldset><legend>How did you hear about us?</legend><label><input type=radio name=h value=1>Friend</label><label><input type=radio name=h value=2>Job board</label></fieldset>
+<label for=s>Notice</label><select id=s name=notice><option value="">Select</option><option>30 days</option><option>60 days</option></select>
+<label for=ref>Referrer name</label><input id=ref name=ref>
+<label for=g>Gender</label><input id=g name=gender>
+<label for=p>Account password</label><input id=p type=password name=pw>
+<input name=trap tabindex=-1 style="position:absolute;left:-9999px">
+<label><input type=checkbox id=ok name=ok required>I agree to the <a href="https://example.com/privacy">privacy notice</a> *</label>
+<div id=err role=alert></div><button type=submit>Submit application</button></form>
+<footer><button type=button>Send</button></footer><script>
+const places=['Lalitpur, Uttar Pradesh, India','Patan, Bagmati Province, Nepal'],c=document.getElementById('c'),list=document.getElementById('list');
+c.oninput=()=>{list.replaceChildren(...(c.value.toLowerCase().startsWith('lalit')?places:[]).map(t=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=t;
+ d.onclick=()=>{document.querySelector('.slot').innerHTML='<span class=select__single-value></span>';document.querySelector('.select__single-value').textContent=t;c.value='';list.replaceChildren();};return d;}));};
+c.onkeydown=e=>{if(e.key==='Escape')list.replaceChildren();};
+if(MODE==='notice')document.getElementById('err').textContent='We use cookies';
+document.querySelectorAll('.yn button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.yn button').forEach(x=>x.className='');b.className='_active_x1';});
+document.getElementById('f').onsubmit=e=>{e.preventDefault();const v=id=>document.getElementById(id);
+ if(!v('ok').checked){v('err').textContent='Please accept the privacy notice';return;}
+ fetch('/count',{method:'POST',body:JSON.stringify({name:v('n').value,city:document.querySelector('.slot').textContent,cv:v('r').files[0]?.name,visa:document.querySelector('._active_x1')?.textContent})})
+ .then(()=>{if(MODE==='notice')return;document.body.innerHTML=MODE==='silent'?'<p>Hmm.</p>':'<h1>Application submitted!</h1>';});};
+</script>"""
+# Two pages built from web components, as SmartRecruiters does.
+TWO = """<div id=app></div><script>
+class Box extends HTMLElement{connectedCallback(){const t=this.getAttribute('kind'),r=this.attachShadow({mode:'open'});
+ r.innerHTML=t==='file'?'<p>Choose a file or drop it here</p><input type=file style="display:none">':t==='area'?'<textarea></textarea>':t==='check'?'<input type=checkbox style="opacity:0;position:absolute"><i>o</i>':'<input>';}}
+customElements.define('x-box',Box);const app=document.getElementById('app');
+const one=()=>{app.innerHTML='<h2>Easy Apply</h2><x-box kind=text label="First name*"></x-box><x-box kind=text label="Email*"></x-box><section><h2>Resume</h2><x-box kind=file></x-box></section>'+
+ '<x-box kind=area label="Message to the Hiring Team"></x-box><button onclick="two()">Next</button>';};
+const two=()=>{app.innerHTML='<h2>Preliminary questions</h2><x-box kind=check label="I confirm everything is true*"></x-box><button onclick="done()">Submit</button>';};
+const done=()=>fetch('/count',{method:'POST',body:'{}'}).then(()=>{history.pushState({},'','/success');app.innerHTML='All good';});one();
+</script>"""
+PAY = """<form><label>Full name<input name=name></label><label>Email<input name=email></label><label>CV<input type=file name=cv></label>
+<label>Card number<input name=card></label><button>Submit application</button></form>"""
+
+
+class Rules(unittest.TestCase):
+    def test_buttons(self):
+        for text in ("Submit", "Submit application", "Send application", "Apply", "Submit Application", "Apply for this job"):
+            self.assertTrue(SUBMIT.search(text), text)
+        for text in ("Apply with LinkedIn", "Submit feedback.", "Upload File", "Apply With Indeed", "Next", "Send me job alerts"):
+            self.assertFalse(SUBMIT.search(text), text)
+        self.assertTrue(NEXT.search("Save and continue"))
+        self.assertFalse(NEXT.search("Continue with Google"))
+
+    def test_confirmation_text(self):
+        self.assertTrue(SUCCESS.search("Your application for X has been submitted successfully. Application submitted!"))
+        self.assertTrue(SUCCESS.search("Thank you for applying."))
+        self.assertFalse(SUCCESS.search("Thank you for your interest in us. Submit application"))
+
+    def test_pick(self):
+        options = [{"text": "Yes, I do"}, {"text": "No, I don't"}, {"text": "Not sure"}]
+        self.assertEqual(pick("No", options), "No, I don't")
+        self.assertEqual(pick("Maybe", options), "")
+        self.assertEqual(pick("30 days", [{"text": "30 days"}, {"text": "30 days or more"}]), "30 days")
+
+    def test_care(self):
+        care = lambda label: classify({"label": label})
+        self.assertEqual(care("What gender do you identify as?"), "personal")
+        self.assertEqual(care("Passport number"), "secret")
+        self.assertEqual(care("Card number"), "payment")
+        for plain in ("Years of experience", "Message", "Current company", "Languages"):
+            self.assertEqual(care(plain), "", plain)
+
+    def test_form_url(self):
+        self.assertEqual(form_url("https://jobs.ashbyhq.com/acme/123?x=1"), "https://jobs.ashbyhq.com/acme/123/application")
+        self.assertEqual(form_url("https://jobs.lever.co/acme/123/apply"), "https://jobs.lever.co/acme/123/apply")
+        self.assertEqual(form_url("https://acme.recruitee.com/o/engineer"), "https://acme.recruitee.com/o/engineer/c/new")
+        self.assertEqual(form_url("https://example.com/jobs/1"), "https://example.com/jobs/1")
+
+
+class Forms(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sent, cls.mode = [], ""
+        outer = cls
+
+        class Site(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, body):
+                body = body.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
+
+            def do_POST(self):
+                outer.sent.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                self.reply("ok")
+
+        cls.site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        threading.Thread(target=cls.site.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.site.shutdown()
+        cls.site.server_close()
+
+    def setUp(self):
+        try:
+            import playwright.sync_api  # noqa: F401
+        except ImportError:
+            self.skipTest("Playwright is not installed")
+        type(self).sent, type(self).mode = [], ""
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "cv.yaml").write_text(CV, encoding="utf-8")
+        self.cv, self.folder = self.root / "Alex_CV.pdf", self.root / "applications" / "job"
+        self.cv.write_bytes(b"%PDF-1.4")
+        self.folder.mkdir(parents=True)
+        self.tracker = Tracker(self.root / "data" / "jobs.db")
+        self.addCleanup(self.tracker.db.close)
+        self.cfg = {"_root": self.root, "profile": {"notice_period": "30 days"}}
+        self.applying = selfapply.SelfApply(self.cfg, launch=self.launch)
+        self.addCleanup(self.stop)
+
+    def launch(self, p, cfg):
+        try:
+            self.context = p.chromium.launch_persistent_context(str(self.root / "browser"), headless=True)
+        except Exception:
+            self.context = p.chromium.launch_persistent_context(str(self.root / "browser"), headless=True, channel="chrome")
+        return self.context
+
+    def stop(self):
+        now = self.applying.current
+        if now and now.open:
+            now.queue.put(("close", {}))
+            now.thread.join(15)
+
+    def start(self, path):
+        self.tracker.db.execute("INSERT OR IGNORE INTO jobs (id, title, company, url, status, notes) VALUES ('job1', 'IT Manager', 'Acme', ?, 'evaluated', '')",
+                                (f"http://127.0.0.1:{self.site.server_port}{path}",))
+        self.tracker.db.commit()
+        row = self.tracker.db.execute("SELECT * FROM jobs").fetchone()
+        self.applying.start(self.tracker, row, self.folder, self.cv, None)
+        return self.wait()
+
+    def wait(self):
+        end = time.time() + 60
+        while time.time() < end:
+            s = self.applying.current.snapshot()
+            if s["state"] not in ("opening", "busy", "sending"):
+                return s
+            time.sleep(0.05)
+        self.fail("Self apply did not finish the step")
+
+    def do(self, action, **args):
+        self.applying.current.do(action, **args)
+        return self.wait()
+
+    def field(self, s, label):
+        return next(f for f in s["fields"] if f["label"].startswith(label))
+
+    def status(self):
+        return self.tracker.db.execute("SELECT status FROM jobs").fetchone()[0]
+
+    def filled_one(self):
+        (self.folder / "answers.md").write_text("## Do you need a visa?\nNo\n", encoding="utf-8")
+        s = self.start("/one")
+        s = self.do("fill", values={self.field(s, "Location")["id"]: "Patan, Bagmati Province, Nepal", self.field(s, "I agree")["id"]: "yes"})
+        return s
+
+    def test_fills_what_it_knows_and_nothing_else(self):
+        (self.folder / "answers.md").write_text("## Do you need a visa?\nNo\n", encoding="utf-8")
+        s = self.start("/one")
+        self.assertEqual(s["state"], "ready", s["message"])
+        value = lambda label: self.field(s, label)["value"]
+        self.assertEqual(value("Full name"), "Alex Kumar Example")
+        self.assertEqual(value("Email"), "alex@example.com")
+        self.assertEqual(value("Resume/CV"), "Alex_CV.pdf")
+        self.assertEqual(value("Do you need a visa?"), "No")
+        self.assertEqual(value("Notice"), "30 days")
+        for untouched in ("Referrer name", "Gender", "Account password", "How did you hear", "I agree"):
+            self.assertEqual(value(untouched), "", untouched)
+        city = self.field(s, "Location")  # two places share the name: never guessed
+        self.assertEqual(city["value"], "")
+        self.assertIn("Patan, Bagmati Province, Nepal", city["options"])
+        self.assertEqual(self.field(s, "Gender")["care"], "personal")
+        self.assertEqual(self.field(s, "Account password")["care"], "secret")
+        self.assertEqual(self.field(s, "I agree")["links"][0]["url"], "https://example.com/privacy")
+        self.assertFalse([f for f in s["fields"] if "trap" in f["label"]])
+        self.assertEqual(s["buttons"]["submit"], "Submit application")
+        self.assertEqual(self.sent, [])
+
+    def test_sends_once_after_review(self):
+        s = self.filled_one()
+        self.assertEqual(self.field(s, "Location")["value"], "Patan, Bagmati Province, Nepal")
+        s = self.do("review", values={self.field(s, "Gender")["id"]: "private answer"})
+        self.assertEqual(s["state"], "review", s["message"])
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.do("send", review="wrong")["state"], "ready")  # a wrong code sends nothing
+        self.assertEqual(self.sent, [])
+        s = self.do("review")
+        s = self.do("send", review=s["review"]["code"])
+        self.assertEqual(s["state"], "sent", s["message"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Patan", self.sent[0])
+        self.assertEqual(self.status(), "applied")
+        saved = (self.folder / "submitted.md").read_text(encoding="utf-8")
+        self.assertIn("Alex Kumar Example", saved)
+        self.assertNotIn("private answer", saved)
+        with self.assertRaises(ValueError):
+            self.applying.current.do("review")
+        row = self.tracker.db.execute("SELECT * FROM jobs").fetchone()
+        with self.assertRaises(ValueError):  # and never twice to the same job
+            self.applying.start(self.tracker, row, self.folder, self.cv, None)
+
+    def test_a_change_after_review_stops_the_send(self):
+        s = self.do("review") if self.filled_one() else None
+        code = s["review"]["code"]
+        app = self.applying.current
+        app._do_tamper = lambda: (app.page.fill("#n", "Someone Else"), app._set("review"))
+        app.queue.put(("tamper", {}))
+        time.sleep(1.5)
+        s = self.do("send", review=code)
+        self.assertEqual(s["state"], "ready")
+        self.assertIn("changed after your review", s["message"])
+        self.assertEqual(self.sent, [])
+
+    def test_refused_form_can_be_corrected(self):
+        s = self.start("/one")
+        s = self.do("review")
+        s = self.do("send", review=s["review"]["code"])
+        self.assertEqual(s["state"], "ready", s["message"])
+        self.assertIn("Please accept the privacy notice", s["message"])
+        self.assertEqual((self.sent, self.status()), ([], "evaluated"))
+        s = self.do("review", values={self.field(s, "I agree")["id"]: "yes"})
+        self.assertEqual(self.do("send", review=s["review"]["code"])["state"], "sent")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_no_confirmation_is_never_clicked_again(self):
+        type(self).mode = "silent"
+        self.filled_one()
+        s = self.do("review")
+        s = self.do("send", review=s["review"]["code"])
+        self.assertEqual(s["state"], "unclear")
+        self.assertEqual(self.status(), "evaluated")
+        for action in ("review", "send", "fill", "next"):
+            with self.assertRaises(ValueError):
+                self.applying.current.do(action)
+        self.assertEqual(self.do("read")["state"], "unclear")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_an_old_notice_is_not_a_refusal(self):
+        type(self).mode = "notice"
+        self.filled_one()
+        s = self.do("review")
+        s = self.do("send", review=s["review"]["code"])
+        self.assertEqual((s["state"], len(self.sent)), ("unclear", 1), s["message"])  # so it can't be sent twice
+
+    def test_two_pages_of_web_components(self):
+        s = self.start("/two")
+        self.assertEqual(self.field(s, "First name")["value"], "Alex")
+        self.assertEqual(self.field(s, "Email")["value"], "alex@example.com")
+        self.assertEqual(next(f for f in s["fields"] if f["kind"] == "file")["value"], "Alex_CV.pdf")
+        self.assertEqual(s["buttons"], {"next": "Next", "submit": ""})
+        s = self.do("next", values={self.field(s, "Message")["id"]: "Hello"})
+        box = self.field(s, "I confirm everything is true")
+        self.assertEqual((s["page"], box["kind"], box["value"], box["required"]), (2, "checkbox", "", True))
+        s = self.do("review", values={box["id"]: "yes"})
+        rows = {r["label"]: r["value"] for r in s["review"]["rows"]}
+        self.assertEqual(rows["Message to the Hiring Team"], "Hello")
+        self.assertEqual(rows["I confirm everything is true"], "Ticked")
+        self.assertEqual(self.do("send", review=s["review"]["code"])["state"], "sent")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_payment_forms_and_missing_forms(self):
+        s = self.start("/pay")
+        s = self.do("review")
+        self.assertEqual(s["state"], "ready")
+        self.assertIn("payment", s["message"])
+        self.assertEqual(self.do("close")["state"], "closed")
+
+    def test_a_job_ad_without_a_form_waits_for_the_candidate(self):
+        s = self.start("/ad")
+        self.assertEqual(s["state"], "needs_form")
+        self.assertIn("Read the form", s["message"])
+
+    def test_refuses_sites_that_ban_automation(self):
+        self.tracker.db.execute("INSERT INTO jobs (id, title, company, url, status) VALUES ('j2', 'X', 'Y', 'https://www.linkedin.com/jobs/view/1', 'new')")
+        row = self.tracker.db.execute("SELECT * FROM jobs WHERE id='j2'").fetchone()
+        with self.assertRaises(ValueError):
+            self.applying.start(self.tracker, row, self.folder, self.cv, None)
+
+
+if __name__ == "__main__":
+    unittest.main()

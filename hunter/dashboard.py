@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, atscheck, coverletter, cvbuild
+from . import __version__, atscheck, coverletter, cvbuild, selfapply
 from .cvtex import render_tex
 from .links import region
 from .matcher import korean_required
@@ -215,6 +215,15 @@ def cover_save(cfg, tracker, row, letter: dict) -> dict:
             "text": coverletter.to_text(coverletter.clean(letter), master, header=False)}
 
 
+def self_apply_start(cfg, tracker, row, applying) -> dict:
+    """Open the job's form with its tailored CV (else the master CV), and the cover letter if one was built."""
+    from .__main__ import job_dir
+    root = cfg["_root"]
+    paths = _paths(root, row)
+    cv = paths["cv"] or _inside(root, (cfg.get("profile") or {}).get("resume"))
+    return applying.start(tracker, row, _folder(root, row) or job_dir(cfg, row), cv, paths["cover"])
+
+
 def _load_master(root: Path) -> dict:
     return cvbuild.load(root / "cv.yaml") if (root / "cv.yaml").is_file() else {}
 
@@ -251,6 +260,7 @@ def add_cv_skill(cfg, group: str, skill: str) -> dict:
 
 def make_handler(cfg, tracker, token):
     root = cfg["_root"]
+    applying = selfapply.SelfApply(cfg)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):  # keep the terminal quiet
@@ -310,6 +320,13 @@ def make_handler(cfg, tracker, token):
                 ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
                 return self._send(200, p.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""),
                                   re.sub(r'[^\w.-]', "_", p.name))
+            if url.path == "/api/apply":
+                return self._send(200, applying.current.snapshot() if applying.current else {"state": "none"})
+            if url.path == "/api/apply-shot":
+                now = applying.current
+                if not now or not now.shot or (q.get("code") or [""])[0] != now.code:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, now.shot, "image/jpeg")
             if url.path == "/api/cover":
                 row = self._row(q)
                 return self._send(200, cover_get(cfg, row)) if row else self._send(404, {"error": "not found"})
@@ -320,7 +337,8 @@ def make_handler(cfg, tracker, token):
                 return self._send(403, {"error": "forbidden"})
             path = urlparse(self.path).path
             if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
-                            "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft"):
+                            "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft",
+                            "/api/apply-start", "/api/apply-do"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -354,6 +372,19 @@ def make_handler(cfg, tracker, token):
                     cfg.clear()
                     cfg.update(fresh)
                     return self._send(200, {"ok": True})
+                if path == "/api/apply-do":
+                    action, now = str(body.get("action") or ""), applying.get(str(body.get("code") or ""))
+                    if action not in selfapply.BUSY:
+                        raise ValueError("Unknown step.")
+                    args = {"review": str(body.get("review") or "")} if action == "send" else \
+                        {"values": body.get("values") if isinstance(body.get("values"), dict) else {}} if action in ("fill", "next", "review") else {}
+                    now.do(action, **args)
+                    return self._send(200, now.snapshot())
+                if path == "/api/apply-start":
+                    row = self._row({"id": [str(body.get("id", ""))]})
+                    if not row:
+                        return self._send(400, {"error": "unknown job"})
+                    return self._send(200, self_apply_start(cfg, tracker, row, applying))
                 if path == "/api/tailor":
                     row = self._row({"id": [str(body.get("id", ""))]})
                     if not row:

@@ -100,6 +100,12 @@ dialog .grid2 label{margin:6px 0}
 dialog textarea.letter{font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 dialog .actions .sp{flex:1}
 .cover .row{margin:6px 0 0}
+.afield{border-top:1px solid var(--line);padding:9px 0}.afield .q{font-size:13px;font-weight:550}
+.afield label.confirm{margin:0}.afield .note{color:var(--warn);font-size:12.5px;margin-top:4px}.afield .row{margin:4px 0 0;font-size:12.5px}
+dialog .okbox{background:var(--good-bg);color:var(--good);border-radius:6px;padding:8px 10px;margin:10px 0}
+dialog .actions{flex-wrap:wrap;align-items:center}dialog details{margin:10px 0;font-size:13px}dialog summary{cursor:pointer}
+.review{font-size:13px;margin:10px 0}.review th{position:static;width:42%;color:var(--text)}.review td{white-space:pre-wrap;overflow-wrap:anywhere}
+.review tr{cursor:default}.review td.miss1{color:var(--bad)}
 .bar{height:6px;border-radius:3px;background:var(--bad);opacity:.7;min-width:2px}
 .legend{font-size:12px;color:var(--muted);margin:8px 2px 0}
 .notes{white-space:pre-wrap;font-size:13px;color:var(--muted)}
@@ -117,6 +123,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   <span class="muted" id="stamp"></span>
   <span class="sp"></span>
   <span class="muted hide-sm"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>o</kbd> open <kbd>r</kbd> reload</span>
+  <button id="applying" class="primary" title="Go back to the application you have open" hidden></button>
   <button id="addjob" class="primary" title="Add a job from its link, or paste its title and description">Add job</button>
   <button id="masterOverleaf" title="Open your master CV as a new Overleaf project">Master CV in Overleaf</button>
   <button id="reload" title="Reload from the tracker (r)">Reload</button>
@@ -166,6 +173,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
     </table><div class="empty" id="gapempty" hidden>No missing skills for these jobs.</div></div>
   </div>
 <dialog id="skilldlg"></dialog>
+<dialog id="applydlg" class="wide"></dialog>
 <p class="legend"><b>Rating</b>: your 1–5 evaluation of the job (4.0+ = worth applying). <b>ATS</b>: share of the ad's keywords that are in the CV you'd send (tailored CV if built, else your master CV). <b>Missing skills</b>: the ad's keywords that your CV lacks; the <b>Skill gaps</b> tab totals them across jobs. <b>Match</b>: the quick 0–100 score from <code>hunter search</code>.</p>
 </div>
 <div class="toast" id="toast"></div>
@@ -357,6 +365,147 @@ function openAddJob() {
     linkPane, pastePane, el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
   dlg.showModal(); show("link");
 }
+// Self apply: the server fills the form in a visible browser window; every answer is checked here before one click on Send.
+let applyTimer = null, applySeen = "", applyDirty = {};
+const APPLY_BUSY = ["opening", "busy", "sending"];
+const canSelfApply = j => ["new", "saved", "evaluated"].includes(j.status) && /^https?:/.test(j.url);
+async function startApply(j, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Opening…"; }
+  const [r, out] = await postJSON("/api/apply-start", {id: j.id});
+  if (btn) { btn.disabled = false; btn.textContent = "Self apply"; }
+  if (!r.ok) return toast(out.error || "Could not start: " + r.status, 8000);
+  applyDirty = {};
+  openApply();
+}
+function openApply() {
+  const dlg = $("applydlg");
+  applySeen = "";
+  if (!dlg.open) dlg.showModal();
+  pollApply();
+}
+async function pollApply() {
+  clearTimeout(applyTimer);
+  const dlg = $("applydlg");
+  let s = null;
+  try { s = await (await fetch("/api/apply", {cache: "no-store"})).json(); } catch (e) { /* the dashboard was stopped */ }
+  if (!s) { if (dlg.open) dlg.replaceChildren(el("h3", {}, "Self apply"), el("div", {class: "warnbox"}, "The dashboard isn't answering. Start it again, then check the browser window.")); return; }
+  markApplying(s);
+  if (!dlg.open) return;
+  const key = JSON.stringify(s);
+  if (key !== applySeen) {
+    if (s.state === "sent" && !applySeen.includes('"state":"sent"')) load();
+    applySeen = key; drawApply(s);
+  }
+  if (s.state !== "none" && s.state !== "closed") applyTimer = setTimeout(pollApply, APPLY_BUSY.includes(s.state) ? 700 : 2500);
+}
+function markApplying(s) {
+  const on = s.state !== "none" && s.state !== "closed" && s.state !== "sent";
+  $("applying").hidden = !on;
+  if (on) $("applying").textContent = "Applying: " + s.job.company;
+}
+async function applyDo(s, action, more = {}) {
+  const [r, out] = await postJSON("/api/apply-do", {code: s.code, action, ...more});
+  if (!r.ok) { toast(out.error || "That didn't work: " + r.status, 7000); applySeen = ""; return pollApply(); }
+  if (more.values) applyDirty = {};
+  applySeen = JSON.stringify(out); drawApply(out);
+  applyTimer = setTimeout(pollApply, 500);
+}
+function applyField(f, s) {
+  const cur = f.id in applyDirty ? applyDirty[f.id] : f.value;
+  const set = v => { v === f.value ? delete applyDirty[f.id] : applyDirty[f.id] = v; };
+  const need = f.required && !cur && f.care !== "secret";
+  const tags = [f.required ? el("span", {class: "chip " + (need ? "warn" : "")}, need ? "needs your answer" : "required") : null,
+    f.care === "personal" ? el("span", {class: "chip info", title: "Self apply never answers personal questions for you"}, "personal: your choice") : null,
+    f.source && cur && !(f.id in applyDirty) ? el("span", {class: "chip good"}, "from " + f.source) : null];
+  const title = el("div", {class: "q"}, el("span", {}, f.label || "Unlabelled question"), ...tags.filter(Boolean).flatMap(t => [" ", t]));
+  const links = (f.links || []).filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, "Read: " + (l.text || l.url)));
+  let input;
+  if (f.care === "secret" || f.care === "payment") input = el("div", {class: "muted"}, f.care === "payment" ? "Asks for payment details. Self apply won't send this form." : "Type this one yourself in the browser window.");
+  else if (f.kind === "checkbox") {
+    const box = el("input", {type: "checkbox", onchange: () => set(box.checked ? "yes" : "")});
+    box.checked = cur === "yes";
+    return el("div", {class: "afield"}, f.question ? el("div", {class: "muted"}, f.question) : null,
+      el("label", {class: "confirm"}, box, title), links.length ? el("div", {class: "row"}, ...links) : null, f.note ? el("div", {class: "note"}, f.note) : null);
+  } else if (f.kind === "file") {
+    const now = Object.keys(s.files).find(k => s.files[k] === f.value) || (f.value ? "keep" : "");
+    input = el("select", {onchange: () => input.value === now ? delete applyDirty[f.id] : applyDirty[f.id] = input.value});
+    input.add(new Option("Nothing attached", ""));
+    if (now === "keep") input.add(new Option(f.value, "keep"));
+    for (const [k, name] of Object.entries(s.files)) input.add(new Option((k === "cv" ? "CV: " : "Cover letter: ") + name, k));
+    input.value = f.id in applyDirty ? applyDirty[f.id] : now;
+  } else if (f.options.length) {
+    input = el("select", {onchange: () => set(input.value)}, new Option("Choose…", ""));
+    if (cur && !f.options.includes(cur)) input.add(new Option(cur, cur));
+    f.options.forEach(o => input.add(new Option(o, o)));
+    input.value = cur;
+  } else if (f.kind === "textarea") {
+    input = el("textarea", {rows: cur.length > 300 ? "10" : "3", oninput: () => set(input.value)});
+    input.value = cur;
+  } else {
+    input = el("input", {type: "text", placeholder: f.kind === "combobox" ? "Type to search the site's list" : "", oninput: () => set(input.value)});
+    input.value = cur;
+  }
+  if (f.max && input.setAttribute) input.setAttribute("maxlength", f.max);
+  if (input.matches("input,select,textarea")) input.setAttribute("aria-label", f.label || "Answer");
+  return el("div", {class: "afield"}, title, input, links.length ? el("div", {class: "row"}, ...links) : null,
+    f.note || f.error ? el("div", {class: "note"}, f.note || "The site says: " + f.error) : null);
+}
+function copyDetails(s) {
+  return el("details", {}, el("summary", {}, "Copy details (to fill a form by hand)"),
+    ...s.details.map(([k, v]) => el("div", {class: "row"}, el("button", {onclick: () => copyText(v, k + " copied")}, "Copy"), el("b", {}, k),
+      el("span", {class: "muted"}, v.length > 70 ? v.slice(0, 70) + "…" : v))));
+}
+function drawApply(s) {
+  const dlg = $("applydlg");
+  if (s.state === "none") return dlg.close();
+  const top = dlg.scrollTop, busy = APPLY_BUSY.includes(s.state);
+  const act = (label, action, more, primary, title) => el("button", {class: primary ? "primary" : "", title: title || "", onclick: e => { e.currentTarget.disabled = true; applyDo(s, action, more ? more() : {}); }}, label);
+  const values = () => ({values: {...applyDirty}});
+  const hide = el("button", {title: "The form stays open. Come back with the Applying button at the top.", onclick: () => dlg.close()}, "Hide");
+  const stop = act(["sent", "unclear"].includes(s.state) ? "Close browser" : "Cancel application", "close", null, false, s.state === "unclear" ? "Closes the browser window. Check your email before applying again." : "Closes the browser window. Nothing is sent.");
+  const byHand = el("button", {title: "Use this only if you know the application was sent", onclick: async () => {
+    if (!confirm("Mark " + s.job.title + " at " + s.job.company + " as applied?")) return;
+    const [r, out] = await postJSON("/api/status", {id: s.job.id, status: "applied", note: "Sent by the candidate in the Self apply window"});
+    if (!r.ok) return toast(out.error || "Could not save: " + r.status, 6000);
+    await postJSON("/api/apply-do", {code: s.code, action: "close"});
+    dlg.close(); markApplying({state: "none"}); await load(); toast(s.job.company + " → applied");
+  }}, "I sent it myself");
+  const kids = [el("h3", {}, "Self apply · " + s.job.company + " · " + s.job.title)];
+  const say = (text, cls) => text ? el("div", {class: cls}, text) : null;
+  if (busy) kids.push(el("div", {class: "next"}, s.message), el("div", {class: "actions"}, copyDetails(s), el("span", {class: "sp"}), hide));
+  else if (s.state === "closed") kids.push(say(s.message, "warnbox"), copyDetails(s), el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Done")));
+  else if (s.state === "sent") kids.push(say(s.message, "okbox"), el("p", {class: "muted"}, "The job is marked as applied, and your answers are saved in its folder as submitted.md. Look for a confirmation email."),
+    el("div", {class: "actions"}, stop, el("button", {class: "primary", onclick: () => { applyDo(s, "close"); dlg.close(); }}, "Done")));
+  else if (s.state === "needs_form") kids.push(say(s.message, "warnbox"), copyDetails(s),
+    el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, true)));
+  else if (s.state === "unclear") kids.push(say(s.message, "warnbox"), copyDetails(s),
+    el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Check result", "read", null, true)));
+  else if (s.state === "review" && s.review) {
+    const v = s.review, missing = v.rows.filter(r => r.missing), pages = Math.max(...v.rows.map(r => r.page), 1);
+    const send = el("button", {class: "primary", disabled: "", onclick: () => { send.disabled = true; applyDo(s, "send", {review: v.code}); }}, "Send application");
+    const ok = el("input", {type: "checkbox", onchange: () => { send.disabled = !ok.checked; }});
+    kids.push(el("div", {class: "next"}, "Final check. Sending to ", el("b", {}, s.job.company), " for ", el("b", {}, s.job.title), " through " + v.site + "."),
+      missing.length ? say("Still empty but required: " + missing.map(r => r.label).join("; ") + ". The site will probably refuse the form.", "warnbox") : null,
+      s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window before you send.", "warnbox") : null,
+      el("table", {class: "review"}, ...v.rows.map(r => el("tr", {}, el("th", {}, (pages > 1 ? r.page + ". " : "") + r.label),
+        el("td", {class: r.missing ? "miss1" : r.value ? "" : "muted"}, r.value || "(empty)")))),
+      v.shot ? el("p", {}, el("a", {href: "/api/apply-shot?code=" + encodeURIComponent(s.code) + "&t=" + v.code, target: "_blank"}, "See a picture of the filled form")) : null,
+      el("label", {class: "confirm"}, ok, el("span", {}, "I have checked these answers and files, and they are true.")),
+      el("div", {class: "actions"}, act("Back to edit", "edit"), el("span", {class: "sp"}), el("span", {class: "muted"}, "Clicks “" + v.button + "” once"), send));
+  } else {
+    kids.push(s.job.rating != null && s.job.rating < 4 ? say("You rated this job " + s.job.rating.toFixed(1) + ". Below 4.0 the advice is to skip it, unless you have a specific reason.", "warnbox") : null,
+      say(s.message, "next"), s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window.", "warnbox") : null,
+      el("div", {class: "muted", style: "font-size:12.5px"}, "Page " + s.page + ". Change anything here; it's typed into the form when you continue. Nothing is sent before the final check. ",
+        "If you type in the browser window instead, click Read the form."),
+      ...s.fields.map(f => applyField(f, s)),
+      s.notices.length ? el("div", {class: "row"}, el("span", {class: "muted"}, "Notices on this page:"), ...s.notices.filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.text || l.url))) : null,
+      copyDetails(s),
+      el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, false, "Read the page again, after changes in the browser window"),
+        act("Update the form", "fill", values), s.buttons.next ? act("Next page", "next", values, true) : null, s.buttons.submit ? act("Review and send", "review", values, true) : null));
+  }
+  dlg.replaceChildren(...kids.filter(Boolean));
+  dlg.scrollTop = s.state === "review" ? 0 : top;
+}
 function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove("on"), ms); }
 
 function statusChip(s) {
@@ -400,7 +549,7 @@ function nextStep(j) {
   if (j.due) return "Follow-up due: " + j.due + ". Draft it with /job-hunter followup, send it yourself, then run hunter followups --done " + j.id.slice(0, 8) + ".";
   if (j.status === "new" || j.status === "saved") return "Evaluate it: /job-hunter evaluate " + j.id.slice(0, 8);
   if (j.status === "evaluated") return (j.rating ?? 0) >= 4
-    ? "Rated 4.0+: tailor the CV and cover letter (/job-hunter tailor " + j.id.slice(0, 8) + "), then apply yourself."
+    ? "Rated 4.0+: tailor the CV and cover letter (/job-hunter tailor " + j.id.slice(0, 8) + "), then use Self apply."
     : "Rated below 4.0: the advice is to skip. You can still apply if you choose.";
   if (j.status === "interview") return "Prepare: /job-hunter interview " + j.id.slice(0, 8);
   if (j.status === "applied") return "Waiting for a reply. A follow-up comes due 7 days after applying.";
@@ -720,6 +869,8 @@ function renderDetail() {
       fileLink("cv", "CV PDF"),
       el("button", {title: j.tailored ? "Open the tailored CV for this job in Overleaf" : "No tailored CV yet: opens your master CV",
         onclick: () => openOverleaf(j.id)}, j.tailored ? "Tailored CV in Overleaf" : "CV in Overleaf")),
+    canSelfApply(j) ? el("div", {class: "row"}, el("button", {class: "primary", title: "Fill this job's form in a browser window, check every answer here, then send it yourself. No Claude needed.",
+      onclick: e => startApply(j, e.currentTarget)}, "Self apply"), el("span", {class: "muted"}, "Uses " + (j.docs.includes("cv") ? "the tailored CV" : "your master CV") + (j.cover ? " and the cover letter" : ""))) : null,
     el("div", {class: "row"},
       el("button", {title: "Reorder your master CV so the bullets and skills this ad asks for come first. Nothing is reworded or added.",
         onclick: e => quickTailor(j, e.currentTarget)}, "Quick-tailor CV"),
@@ -796,10 +947,12 @@ $("gapcsv").onclick = () => {
 };
 $("masterOverleaf").onclick = () => openOverleaf("");
 $("addjob").onclick = openAddJob;
+$("applying").onclick = openApply;
 $("addsite").onclick = openAddSite;
 $("regionsbtn").onclick = openRegions;
 $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
+  if ($("applydlg").open) return;
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }
   if (tab === "gaps" && e.key !== "/" && e.key !== "r") return;
   const ids = filtered().map(j => j.id), i = ids.indexOf(sel);
@@ -811,6 +964,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Escape") { sel = null; render(); }
 });
 load(false);
+pollApply();
 </script>
 </body>
 </html>
