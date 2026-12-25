@@ -19,6 +19,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   first and matches your saved answers to it. My answers covers relatives at the company and two South Korean legal
   questions, and can say no to optional consents (talent pools, job alerts, recorded interviews) for you. Consents to
   background checks are always left to you. Saving My answers fills the open form straight away.
+- Dashboard Career sites tab: **Job searches**, ready-made LinkedIn and Seek searches for your roles in each of your
+  regions, with ads that mention a visa or relocation first, plus Seek's sites in the rest of Asia (JobStreet, Jobsdb).
+  They open in your own browser; nothing is read from those sites.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have

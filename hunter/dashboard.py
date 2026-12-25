@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__, atscheck, coverletter, cvbuild, myanswers, selfapply
 from .cvtex import render_tex
-from .links import region
+from .links import job_searches, region
 from .matcher import korean_required
 from .tracker import ACTIVE, STATUSES
 
@@ -108,7 +108,7 @@ def _data(cfg, tracker):
     regions = [region(n)["label"] for n in (cfg["search"].get("regions") or ["Remote"])]
     return {"version": __version__, "jobs": jobs, "funnel": f, "statuses": STATUSES, "active": ACTIVE, "regions": regions,
             "master_ats": _ats_check(master)[0] if master else None,
-            "sites": _career_sites(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
+            "sites": _career_sites(cfg), "searches": job_searches(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
             "cv_name": _load_master(root).get("name", ""), "profile_gaps": _profile_gaps(root)}
 
 

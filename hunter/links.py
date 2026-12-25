@@ -90,6 +90,50 @@ def visa_links(keywords: list, name: str) -> dict:
     return links
 
 
+GROUPS = [("Network and security", r"network|secur|\bnoc\b|\bsoc\b"), ("Support and IT", r"support|help ?desk|service desk|\bit\b"), ("Systems and cloud", r"")]
+
+
+# SEEK runs all of these. Regions the candidate follows get a search per keyword; the other countries get one per kind of role.
+SEEK = {"Australia": ("Seek", "au.seek.com", True), "New Zealand": ("Seek", "nz.seek.com", True), "Singapore": ("JobStreet", "sg.jobstreet.com", False),
+        "Malaysia": ("JobStreet", "my.jobstreet.com", False), "Hong Kong": ("Jobsdb", "hk.jobsdb.com", False), "Thailand": ("Jobsdb", "th.jobsdb.com", False),
+        "Philippines": ("JobStreet", "ph.jobstreet.com", False), "Indonesia": ("JobStreet", "id.jobstreet.com", False)}
+
+
+def seek_link(country: str, keyword: str) -> dict:
+    """In Australia and New Zealand ads say when they sponsor, so search for that too."""
+    name, host, visa = SEEK[country]
+    slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")
+    return {"text": f"{name}: {keyword}" + (" + visa" if visa else ""), "visa": visa, "url": f"https://{host}/{slug}{'-visa-sponsorship' if visa else ''}-jobs"}
+
+
+def job_searches(cfg: dict) -> list:
+    """[{region, abroad, links: [{text, visa, url}]}] for the candidate to open: LinkedIn and Seek don't allow automated reading.
+
+    Abroad, the first LinkedIn searches keep only ads from the last 30 days that mention sponsorship, a visa or relocation.
+    """
+    search, groups = cfg.get("search") or {}, {}
+    for kw in search.get("keywords") or []:
+        groups.setdefault(next(name for name, rx in GROUPS if re.search(rx, kw, re.I)), []).append(kw)
+    out = []
+    for name in search.get("regions") or ["Remote"]:
+        r, rows = region(name), []
+        abroad = r["label"] not in ("Remote", "Nepal")
+        where = "&geoId=92000000&f_WT=2" if r["label"] == "Remote" else ""
+        for group, words in groups.items():
+            anyof = " OR ".join(f'"{w}"' for w in words)
+            for text, query, days in ([(f"LinkedIn {group}: mentions a visa", f'({anyof}) AND ("visa sponsorship" OR "sponsor" OR "relocation" OR "work visa")', 30)] if abroad else []) + [
+                    (f"LinkedIn {group}: new this week", anyof, 7)]:
+                rows.append({"text": text, "visa": "mentions a visa" in text, "url": f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(query)}"
+                                                          f"&location={quote_plus(r['linkedin'])}{where}&f_TPR=r{days * 86400}&sortBy=DD"})
+        rows.sort(key=lambda x: not x["visa"])
+        rows += [seek_link(r["label"], w) for w in search.get("keywords") or []] if r["label"] in SEEK else []
+        out.append({"region": r["label"], "abroad": abroad, "links": rows})
+    out.sort(key=lambda x: not x["abroad"])
+    followed = {x["region"] for x in out}
+    return out + [{"region": country, "abroad": True, "links": [seek_link(country, words[0]) for words in groups.values()]}
+                  for country in SEEK if country not in followed]
+
+
 def company_pages(cfg: dict, name: str) -> list:
     """Company career pages from config.yaml `company_careers`, keyed by region name or label."""
     pages = cfg.get("company_careers") or {}

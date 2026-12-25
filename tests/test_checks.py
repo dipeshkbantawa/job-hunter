@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hunter import atscheck, cvbuild
+from hunter import atscheck, cvbuild, links
 
 MASTER = {
     "name": "Alex Example", "headline": "Support Engineer",
@@ -57,6 +57,18 @@ class Keywords(unittest.TestCase):
         self.assertFalse(atscheck.has_term("onboarding", atscheck.norm("Onboard staff")))
         self.assertTrue(atscheck.similar_term("onboarding", "Onboard staff"))
         self.assertFalse(atscheck.similar_term("saas", "Onboard staff"))
+
+
+class Searches(unittest.TestCase):
+    def test_searches(self):
+        out = links.job_searches({"search": {"keywords": ["network engineer", "IT support", "cloud engineer"], "regions": ["Remote", "Dubai", "Australia"]}})
+        self.assertEqual([(r["region"], len(r["links"])) for r in out[:3]], [("Dubai / UAE", 6), ("Australia", 9), ("Remote", 3)])
+        visa = [x["url"] for x in out[0]["links"] if x["visa"]]
+        self.assertEqual(len(visa), 3)
+        self.assertTrue(all("visa+sponsorship" in u and "location=Dubai" in u for u in visa))
+        self.assertTrue(all("f_WT=2" in x["url"] and not x["visa"] for x in out[2]["links"]))
+        self.assertIn("https://au.seek.com/it-support-visa-sponsorship-jobs", [x["url"] for x in out[1]["links"]])
+        self.assertEqual({r["region"] for r in out[3:]}, {"New Zealand", "Singapore", "Malaysia", "Hong Kong", "Thailand", "Philippines", "Indonesia"})
 
 
 class PlainText(unittest.TestCase):
