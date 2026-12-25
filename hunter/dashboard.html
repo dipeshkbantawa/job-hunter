@@ -101,7 +101,7 @@ dialog textarea.letter{font:13.5px/1.5 system-ui,-apple-system,"Segoe UI",sans-s
 dialog .actions .sp{flex:1}
 .cover .row{margin:6px 0 0}
 .afield{border-top:1px solid var(--line);padding:9px 0}.afield .q{font-size:13px;font-weight:550}
-.afield label.confirm{margin:0}.afield .note{color:var(--warn);font-size:12.5px;margin-top:4px}.afield .row{margin:4px 0 0;font-size:12.5px}
+.afield label.confirm{margin:0}.afield label.keep{display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:12px;color:var(--muted)}.afield label.keep input{width:auto;margin:0}.afield .note{color:var(--warn);font-size:12.5px;margin-top:4px}.afield .row{margin:4px 0 0;font-size:12.5px}
 dialog .okbox{background:var(--good-bg);color:var(--good);border-radius:6px;padding:8px 10px;margin:10px 0}
 dialog .actions{flex-wrap:wrap;align-items:center}dialog details{margin:10px 0;font-size:13px}dialog summary{cursor:pointer}
 .review{font-size:13px;margin:10px 0}.review th{position:static;width:42%;color:var(--text)}.review td{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -124,6 +124,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   <span class="sp"></span>
   <span class="muted hide-sm"><kbd>/</kbd> search <kbd>j</kbd><kbd>k</kbd> move <kbd>o</kbd> open <kbd>r</kbd> reload</span>
   <button id="applying" class="primary" title="Go back to the application you have open" hidden></button>
+  <button id="myanswers" title="Answers Self apply uses on every form">My answers</button>
   <button id="addjob" class="primary" title="Add a job from its link, or paste its title and description">Add job</button>
   <button id="masterOverleaf" title="Open your master CV as a new Overleaf project">Master CV in Overleaf</button>
   <button id="reload" title="Reload from the tracker (r)">Reload</button>
@@ -365,8 +366,50 @@ function openAddJob() {
     linkPane, pastePane, el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), add));
   dlg.showModal(); show("link");
 }
+// My answers: what the candidate wants on every form. Empty topics stay empty on the form.
+async function openMyAnswers() {
+  const dlg = $("skilldlg");
+  let m;
+  try { m = await (await fetch("/api/my-answers", {cache: "no-store"})).json(); } catch (e) { return toast("The dashboard isn't answering."); }
+  const inputs = {}, forget = new Set();
+  const row = t => {
+    const input = inputs[t.key] = t.choices.length ? el("select", {}, new Option("Leave it to me", "")) : el("input", {type: "text", maxlength: "200"});
+    t.choices.forEach(c => input.add(new Option(c, c)));
+    input.value = m.answers[t.key] || "";
+    return el("label", {}, t.label, input);
+  };
+  const countries = el("input", {type: "text", placeholder: "e.g. Nepal", value: m.work_countries.join(", ")});
+  const privacy = el("input", {type: "checkbox"});
+  privacy.checked = m.accept_privacy;
+  const kept = Object.entries(m.remembered).map(([q, a]) => {
+    const line = el("div", {class: "row"}, el("button", {onclick: () => { forget.add(q); line.remove(); }}, "Forget"), el("span", {}, q), el("b", {}, a.length > 80 ? a.slice(0, 80) + "…" : a));
+    return line;
+  });
+  const save = el("button", {class: "primary", onclick: async () => {
+    save.disabled = true;
+    const [r, out] = await postJSON("/api/my-answers", {answers: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])),
+      work_countries: countries.value, accept_privacy: privacy.checked, forget: [...forget]});
+    save.disabled = false;
+    if (!r.ok) return toast(out.error || "Could not save: " + r.status, 7000);
+    dlg.close();
+    toast($("applydlg").open ? "Saved. Click Read the form to use them on this form." : "Saved. Self apply will use them.", 5000);
+  }}, "Save");
+  dlg.className = "wide";
+  dlg.replaceChildren(el("h3", {}, "My answers"),
+    el("p", {class: "muted", style: "font-size:13px"}, "Self apply uses these on every form, and you still see them all before anything is sent. They're saved only on this computer, in data/apply-answers.yaml."),
+    el("label", {}, "Countries where you may already work without a visa, separated by commas", countries),
+    el("p", {class: "muted", style: "font-size:12.5px"}, "Used for questions such as “Are you eligible to work in Bulgaria?”: Yes for these countries, No for others."),
+    el("div", {class: "grid2"}, ...m.topics.filter(t => !t.personal).map(row)),
+    el("h4", {}, "Personal questions (optional)"),
+    el("p", {class: "muted", style: "font-size:12.5px"}, "Employers ask these for diversity reports. You may always choose Prefer not to say."),
+    el("div", {class: "grid2"}, ...m.topics.filter(t => t.personal).map(row)),
+    el("label", {class: "confirm"}, privacy, el("span", {}, "Accept applicant privacy notices, and consent to the use of my diversity answers, for me. You can open each notice before you send. Other declarations and marketing boxes stay yours to tick.")),
+    kept.length ? el("h4", {}, "Remembered from forms") : null, ...kept,
+    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), save));
+  dlg.showModal();
+}
 // Self apply: the server fills the form in a visible browser window; every answer is checked here before one click on Send.
-let applyTimer = null, applySeen = "", applyDirty = {};
+let applyTimer = null, applySeen = "", applyDirty = {}, applyKeep = new Set();
 const APPLY_BUSY = ["opening", "busy", "sending"];
 const canSelfApply = j => ["new", "saved", "evaluated"].includes(j.status) && /^https?:/.test(j.url);
 async function startApply(j, btn) {
@@ -374,7 +417,7 @@ async function startApply(j, btn) {
   const [r, out] = await postJSON("/api/apply-start", {id: j.id});
   if (btn) { btn.disabled = false; btn.textContent = "Self apply"; }
   if (!r.ok) return toast(out.error || "Could not start: " + r.status, 8000);
-  applyDirty = {};
+  applyDirty = {}; applyKeep.clear();
   openApply();
 }
 function openApply() {
@@ -406,7 +449,7 @@ function markApplying(s) {
 async function applyDo(s, action, more = {}) {
   const [r, out] = await postJSON("/api/apply-do", {code: s.code, action, ...more});
   if (!r.ok) { toast(out.error || "That didn't work: " + r.status, 7000); applySeen = ""; return pollApply(); }
-  if (more.values) applyDirty = {};
+  if (more.values) { applyDirty = {}; applyKeep.clear(); }
   applySeen = JSON.stringify(out); drawApply(out);
   applyTimer = setTimeout(pollApply, 500);
 }
@@ -415,7 +458,7 @@ function applyField(f, s) {
   const set = v => { v === f.value ? delete applyDirty[f.id] : applyDirty[f.id] = v; };
   const need = f.required && !cur && f.care !== "secret";
   const tags = [f.required ? el("span", {class: "chip " + (need ? "warn" : "")}, need ? "needs your answer" : "required") : null,
-    f.care === "personal" ? el("span", {class: "chip info", title: "Self apply never answers personal questions for you"}, "personal: your choice") : null,
+    f.care === "personal" ? el("span", {class: "chip info", title: "Only filled with what you saved in My answers"}, "personal: your choice") : null,
     f.source && cur && !(f.id in applyDirty) ? el("span", {class: "chip good"}, "from " + f.source) : null];
   const title = el("div", {class: "q"}, el("span", {}, f.label || "Unlabelled question"), ...tags.filter(Boolean).flatMap(t => [" ", t]));
   const links = (f.links || []).filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, "Read: " + (l.text || l.url)));
@@ -447,7 +490,15 @@ function applyField(f, s) {
   }
   if (f.max && input.setAttribute) input.setAttribute("maxlength", f.max);
   if (input.matches("input,select,textarea")) input.setAttribute("aria-label", f.label || "Answer");
-  return el("div", {class: "afield"}, title, input, links.length ? el("div", {class: "row"}, ...links) : null,
+  let keep = null;
+  if (f.keep && !f.source) {
+    const box = el("input", {type: "checkbox", onchange: () => box.checked ? applyKeep.add(f.id) : applyKeep.delete(f.id)});
+    box.checked = applyKeep.has(f.id);
+    keep = el("label", {class: "keep", title: "Saved in My answers, and used when a form asks this same question"}, box, "Remember for next time");
+  }
+  if (f.source === "where you said you can work" && /^no\b/i.test(cur) && /work/i.test(f.label) && !/sponsor/i.test(f.label))
+    f = {...f, note: "This job seems to need the right to work there. A No usually means they can't hire you, so check the ad before you spend time on it."};
+  return el("div", {class: "afield"}, title, input, keep, links.length ? el("div", {class: "row"}, ...links) : null,
     f.note || f.error ? el("div", {class: "note"}, f.note || "The site says: " + f.error) : null);
 }
 function copyDetails(s) {
@@ -468,7 +519,7 @@ function drawApply(s) {
   if (s.state === "none") return dlg.close();
   const top = dlg.scrollTop, busy = APPLY_BUSY.includes(s.state);
   const act = (label, action, more, primary, title) => el("button", {class: primary ? "primary" : "", title: title || "", onclick: e => { e.currentTarget.disabled = true; applyDo(s, action, more ? more() : {}); }}, label);
-  const values = () => ({values: {...applyDirty}});
+  const values = () => ({values: {...applyDirty}, remember: [...applyKeep]});
   const hide = el("button", {title: "The form stays open. Come back with the Applying button at the top.", onclick: () => dlg.close()}, "Hide");
   const stop = act(["sent", "unclear"].includes(s.state) ? "Close browser" : "Cancel application", "close", null, false, s.state === "unclear" ? "Closes the browser window. Check your email before applying again." : "Closes the browser window. Nothing is sent.");
   const byHand = el("button", {title: "Use this only if you know the application was sent", onclick: async () => {
@@ -507,6 +558,7 @@ function drawApply(s) {
       say(s.message, "next"), s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window.", "warnbox") : null,
       el("div", {class: "muted", style: "font-size:12.5px"}, "Form: ", el("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, s.url.replace(/^https?:\/\//, "").slice(0, 90)), ". Page " + s.page + ". Change anything here; it's typed into the form when you continue. Nothing is sent before the final check. ",
         "If you type in the browser window instead, click Read the form."),
+      el("div", {class: "row"}, el("button", {onclick: openMyAnswers}, "My answers"), el("span", {class: "muted", style: "font-size:12.5px"}, "Save answers that every form asks for, such as gender or how you heard about the job.")),
       ...s.fields.map(f => applyField(f, s)),
       s.notices.length ? el("div", {class: "row"}, el("span", {class: "muted"}, "Notices on this page:"), ...s.notices.filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.text || l.url))) : null,
       openOther(s, false), copyDetails(s),
@@ -957,6 +1009,7 @@ $("gapcsv").onclick = () => {
 };
 $("masterOverleaf").onclick = () => openOverleaf("");
 $("addjob").onclick = openAddJob;
+$("myanswers").onclick = openMyAnswers;
 $("applying").onclick = openApply;
 $("addsite").onclick = openAddSite;
 $("regionsbtn").onclick = openRegions;

@@ -3,8 +3,9 @@
 One application at a time. Nothing is sent until the candidate has reviewed the final answers in the dashboard and
 clicked Send there: `review` freezes the answers and hands out a one-use code, and `send` refuses to click if the
 code is wrong or anything on the form changed since. Checkboxes (consents, declarations) are never ticked unless the
-candidate ticks them. Personal questions are never answered for the candidate, passwords and ID or card numbers are
-never read or typed, and CAPTCHAs are left to the candidate in the browser window.
+candidate ticks them, or turned on "accept privacy notices" in My answers. Personal questions are only answered with what
+the candidate saved there (myanswers.py). Passwords and ID or card numbers are never read or typed, and CAPTCHAs are left
+to the candidate in the browser window.
 
 Playwright's sync API must stay on one thread, so a worker thread owns the browser and takes commands from a queue.
 """
@@ -17,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import profilekit, sources
+from . import myanswers, profilekit, sources
 from .browser import FIELD_RULES, _context, _profile_values, hand_only, letter_text, match_answer, parse_answers
 
 SCAN_JS = Path(__file__).with_name("formscan.js").read_text(encoding="utf-8")
@@ -29,7 +30,7 @@ OPTIONS_JS = """() => { const out = []; (function walk(r) { for (const e of r.qu
 
 CAPTCHA = re.compile(r"recaptcha|hcaptcha|captcha-delivery|challenges\.cloudflare|arkoselabs", re.I)
 SKIP_FRAMES = re.compile(CAPTCHA.pattern + r"|linkedin\.com|doubleclick|googletagmanager|facebook\.com", re.I)
-# Never answered for the candidate: shown as theirs to answer, and not written to submitted.md.
+# Only answered from what the candidate saved in My answers, and not written to submitted.md.
 PERSONAL = re.compile(r"gender|pronoun|\brace\b|racial|ethnic|hispanic|latin[oex]?\b|disabilit|veteran|\bsexual|orientation|lgbt|"
                       r"transgender|religio|marital|date of birth|birth ?date|\bdob\b|\bage\b|health|medical|pregnan", re.I)
 # Typed by the candidate in the browser window only, never through the dashboard.
@@ -145,8 +146,10 @@ def one_needed(fields: list) -> None:
 def suggest(f: dict, kit: dict) -> tuple:
     """(value, where it came from) for an empty field, or ('', '')."""
     label, kind = f["label"], f["kind"]
-    if f["value"] or f["care"] or kind == "checkbox":
+    if f["value"]:
         return "", ""
+    if f["care"] or kind == "checkbox":
+        return myanswers.answer(f, kit["mine"], kit["job"]) if kit.get("mine") else ("", "")
     desc = f"{label} | {f['desc']}".lower()
     if kind == "file":
         if AUTOFILL_BOX.search(desc) or re.search(r"photo|picture|image|avatar", desc):
@@ -161,6 +164,10 @@ def suggest(f: dict, kit: dict) -> tuple:
         answer = pick(answer, options) if options else answer
         if answer:
             return answer, "answers.md"
+    if kit.get("mine"):
+        value, source = myanswers.answer(f, kit["mine"], kit["job"])
+        if value:
+            return value, source
     if kind == "textarea" or (kind == "text" and LETTER.search(label)):
         return (kit["letter"], "your cover letter") if kit["letter"] and LETTER.search(desc) else ("", "")
     if len(label) > 60 or NOT_ME.search(label) or kind == "choice":
@@ -426,7 +433,7 @@ class Application:
                 self.view.update(state=state, message=message)
             self.view.update(url=self.page.url, fields=[
                 {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error")}
-                | {"options": [o["text"] for o in f.get("options") or []]} for f in self.fields],
+                | {"options": [o["text"] for o in f.get("options") or []], "keep": myanswers.rememberable(f)} for f in self.fields],
                 buttons={"next": self.next["text"] if self.next else "", "submit": self.submit["text"] if self.submit else ""},
                 notices=self.notices, captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
 
@@ -438,8 +445,9 @@ class Application:
             return self._show("needs_form", "This is a sign-in page, not the application form, so nothing was typed. " + (
                 self._listing_help() if is_listing(self.page.url) else
                 "If the employer needs an account, sign in yourself in the browser window, open the form, then click Read the form."))
-        combos = [f for f in self.fields if f["kind"] == "combobox" and not f["value"] and not f["care"]]
-        for f in combos[:25]:
+        combos = [f for f in self.fields if f["kind"] == "combobox" and not f["value"] and f["care"] not in ("secret", "payment")]
+        self.kit.update(mine=myanswers.load(self.cfg["_root"]), job=self.job)  # read again, in case it was just edited
+        for f in combos[:40]:
             if f["id"] not in self.lists:
                 self._read_list(f)
         used = set()
@@ -561,7 +569,7 @@ class Application:
             note = "Couldn't fill this one: do it in the browser window. (" + str(ex).splitlines()[0][:80] + ")"
         self.notes[fid] = note
 
-    def _put_all(self, values: dict):
+    def _put_all(self, values: dict, remember=None):
         known = {f["id"]: f for f in self.fields}
         for fid, value in (values or {}).items():
             if fid in known and isinstance(value, str) and value != known[fid]["value"]:
@@ -569,6 +577,8 @@ class Application:
         if values:
             self.page.wait_for_timeout(300)
         self._scan()
+        if remember:
+            myanswers.remember(self.cfg["_root"], self.job["company"], [f for f in self.fields if f["id"] in remember])
 
     # -- commands --
     def _do_read(self):
@@ -581,8 +591,8 @@ class Application:
             return self._show("needs_form", self._wall() or "No form found on this page yet. Open it in the browser window, then click Read the form.")
         self._propose()
 
-    def _do_fill(self, values=None):
-        self._put_all(values)
+    def _do_fill(self, values=None, remember=None):
+        self._put_all(values, remember)
         self._show(message="Answers are in the form.")
 
     def _answers(self) -> list:
@@ -599,8 +609,8 @@ class Application:
                          "required": f["required"], "personal": f["care"] == "personal", "missing": f["required"] and not f["value"] and f["care"] != "secret"})
         return rows
 
-    def _do_next(self, values=None):
-        self._put_all(values)
+    def _do_next(self, values=None, remember=None):
+        self._put_all(values, remember)
         self._guard_site()
         if not self.next:
             raise Stop("There's no Next button on this page.")
@@ -621,8 +631,8 @@ class Application:
         found = list(dict.fromkeys(self.alerts + [f"Needs an answer: {b}" for b in bad]))[:6]
         return "It says: " + "; ".join(found) if found else "Look at the browser window to see why."
 
-    def _do_review(self, values=None):
-        self._put_all(values)
+    def _do_review(self, values=None, remember=None):
+        self._put_all(values, remember)
         self._guard_site()
         if any(f["care"] == "payment" for f in self.fields):
             raise Stop("This form asks for a payment. Real employers don't charge you to apply, so Self apply won't send it.")

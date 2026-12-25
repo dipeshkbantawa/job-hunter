@@ -13,6 +13,7 @@ agent) do the judgment work through the modes in `modes/`, routed by the `/job-h
 | `story-bank.md` | STAR stories built up over evaluations | You, from cv.yaml facts only |
 | `applications/<id>-<slug>/` | Per-job folder: `jd.md`, `report.md`, `cv.yaml` + PDF, `cover.yaml` + PDF, `answers.md`, `outreach.md` | `hunter` + you |
 | `data/jobs.db` | Tracker (SQLite). Change it only through `python -m hunter` commands | `hunter` |
+| `data/apply-answers.yaml` | Standard answers for forms, including personal ones, used by Self apply | Candidate, in the dashboard (My answers) |
 | `data/pipeline.md` | Inbox of URLs the candidate found | Candidate |
 
 ## Hard rules

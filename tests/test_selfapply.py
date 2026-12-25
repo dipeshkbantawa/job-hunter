@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from hunter import selfapply
+from hunter import myanswers, selfapply
 from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick
 from hunter.tracker import Tracker
 
@@ -120,6 +120,55 @@ class Rules(unittest.TestCase):
             self.assertEqual(find("Cloud Engineer", "Acme Bank"), [])  # another company
         self.assertTrue(selfapply.is_listing("https://jobicy.com/jobs/1"))
         self.assertFalse(selfapply.is_listing("https://notjobicy.com/jobs/1"))
+
+    def test_saved_answers(self):
+        mine = {"answers": {"gender": "Male", "race": "South Asian", "veteran": "No", "transgender": "No", "know_someone": "No", "worked_there": "No", "heard": "Job board"},
+                "work_countries": ["Nepal"], "accept_privacy": False, "remembered": {}}
+        job = {"company": "Acme", "url": "https://weworkremotely.com/remote-jobs/acme-1"}
+
+        def said(label, *options, kind="", **more):
+            f = {"label": label, "kind": kind or ("combobox" if options else "text"), "options": [{"text": o} for o in options], "value": "", "care": "", **more}
+            f["care"] = classify(f)
+            return myanswers.answer(f, {**mine, **more.get("mine", {})}, job)[0]
+        self.assertEqual(said("Are you legally eligible to work in Bulgaria on an ongoing basis?"), "No")
+        self.assertEqual(said("Are you authorized to work in Nepal?", "Yes", "No"), "Yes")
+        self.assertEqual(said("Will you require sponsorship to work in Canada?", "Yes", "No"), "Yes")
+        self.assertEqual(said("Are you authorized to work in the US without sponsorship?", "Yes", "No"), "No")
+        self.assertEqual(said("Are you authorized to work for us in this location?", "Yes", "No"), "")  # no country named
+        self.assertEqual(said("Are you authorized to work in the UK or Ireland?", "Yes", "No"), "")
+        self.assertEqual(said("Do you know anyone who works at Acme?", kind="textarea"), "No")
+        self.assertEqual(said("Have you ever worked at Acme as an employee?", "Yes - Former Employee", "Yes - Former Intern", "No - Never employed"), "No - Never employed")
+        self.assertEqual(said("Have you previously worked with Kubernetes?", "Yes", "No"), "")
+        self.assertEqual(said("I identify my gender as:", "Man", "Woman", "Non-binary", "I don't wish to answer"), "Man")
+        self.assertEqual(said("I identify as transgender:", "Yes", "No", "I don't wish to answer"), "No")
+        self.assertEqual(said("Race", "Asian (Not Hispanic or Latino)", "White"), "Asian (Not Hispanic or Latino)")
+        self.assertEqual(said("Race", "East Asian", "South Asian", "White"), "South Asian")
+        self.assertEqual(said("Veteran Status", "I am not a protected veteran", "I identify as one or more of the classifications of a protected veteran"), "I am not a protected veteran")
+        self.assertEqual(said("Are you Hispanic/Latino?", "Yes", "No"), "")  # not answered in My answers
+        self.assertEqual(said("How did you hear about us?", "Google", "We Work Remotely", "Job Board"), "We Work Remotely")
+        self.assertEqual(said("How did you hear about us?", "Google", "Job Board"), "Job Board")
+        notice = ("Applicant Privacy Notice", "I acknowledge receipt of the Applicant Privacy Notice")
+        self.assertEqual(said(*notice), "")
+        yes = {"mine": {"accept_privacy": True}}
+        self.assertEqual(said(*notice, **yes), notice[1])
+        self.assertEqual(said("I have read the privacy notice", kind="checkbox", **yes), "yes")
+        for not_yours in ("I certify this is true and accept the privacy policy", "Keep me in the talent community under the privacy policy", "I agree to use only my own words"):
+            self.assertEqual(said(not_yours, kind="checkbox", **yes), "", not_yours)
+
+    def test_saving_answers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            myanswers.save(root, {"answers": {"gender": "Male", "junk": "x"}, "work_countries": "nepal, uk"})
+            field = lambda label, value="", **more: {"label": label, "kind": "text", "options": [], "value": value, "care": "", **more}
+            myanswers.remember(root, "Acme", [field("Why Acme?", "Because"), field("Password", "x", care="secret"), field("I agree to the terms", "Yes")])
+            mine = myanswers.load(root)
+            self.assertEqual((mine["answers"], mine["work_countries"]), ({"gender": "Male"}, ["Nepal", "United Kingdom"]))
+            self.assertEqual(mine["remembered"], {"why the company": "Because"})
+            self.assertEqual(myanswers.answer(field("Why Beta Corp?"), mine, {"company": "Beta Corp", "url": ""})[0], "Because")
+            self.assertEqual(myanswers.answer(field("Why Beta Corp now?"), mine, {"company": "Beta Corp", "url": ""})[0], "")
+            for bad in ({"answers": {"gender": "Other"}}, {"work_countries": "Atlantis"}):
+                with self.assertRaises(ValueError):
+                    myanswers.save(root, bad)
 
 
 class Forms(unittest.TestCase):
@@ -345,6 +394,17 @@ class Forms(unittest.TestCase):
         self.assertIn("web address", self.do("open", url="javascript:alert(1)")["message"])
         s = self.do("open", url=f"http://127.0.0.1:{self.site.server_port}/one")  # the employer's form, pasted in
         self.assertEqual((s["state"], self.field(s, "Email")["value"]), ("ready", "alex@example.com"))
+
+    def test_uses_and_remembers_saved_answers(self):
+        myanswers.save(self.root, {"answers": {"gender": "Male", "heard": "Job board"}, "accept_privacy": True})
+        s = self.start("/one")
+        value = lambda label: self.field(s, label)["value"]
+        self.assertEqual((value("Gender"), value("How did you hear"), value("I agree")), ("Male", "Job board", "yes"))
+        self.assertEqual((value("Referrer name"), value("Account password")), ("", ""))
+        ref = self.field(s, "Referrer name")
+        self.do("fill", values={ref["id"]: "Sam"}, remember=[ref["id"], self.field(s, "Account password")["id"]])
+        self.assertEqual(myanswers.load(self.root)["remembered"], {"referrer name": "Sam"})
+        self.assertEqual(self.sent, [])
 
     def test_refuses_sites_that_ban_automation(self):
         self.tracker.db.execute("INSERT INTO jobs (id, title, company, url, status) VALUES ('j2', 'X', 'Y', 'https://www.linkedin.com/jobs/view/1', 'new')")

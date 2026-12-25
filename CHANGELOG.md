@@ -7,10 +7,14 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 ### Added
 - Dashboard: **Self apply** on each job. It fills the application form in a Chrome window from your CV, answers and
   cover letter, lists every question for you to check or complete, and sends once, when you click Send after the final
-  check. Then it marks the job applied and saves the answers as `submitted.md`. It never ticks consent boxes, answers
-  personal questions, solves CAPTCHAs or sends a form that asks for payment. Works without Claude.
+  check. Then it marks the job applied and saves the answers as `submitted.md`. It never guesses personal
+  answers, solves CAPTCHAs or sends a form that asks for payment. Works without Claude.
 - Self apply opens the employer's own form for jobs found through listing sites (Jobicy, We Work Remotely, Remote OK,
   Remotive, Arbeitnow, Himalayas), lets you paste a form's address, and no longer mistakes a sign-in page for the form.
+- Dashboard: **My answers**, your standard answers for application forms: countries where you may work, how you heard
+  about the job, whether you know someone there, gender, ethnicity, veteran status and other personal questions, and an
+  option to accept applicant privacy notices. Self apply uses them, matching each form's own choices, and
+  **Remember for next time** saves any other answer. They stay in `data/apply-answers.yaml`, which git ignores.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have

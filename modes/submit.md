@@ -11,7 +11,8 @@ headings. Don't press its Send button or call `/api/apply-do` for them, unless e
 1. **Ready?** The job has a report, and the CV and letter passed the fact check. If the rating is below 4.0, say so once.
 2. **Fill** the form from `cv.yaml`, `answers.md` and the built documents. Leave these to the candidate: gender, health
    and other personal questions, passwords, codes, ID or bank numbers, CAPTCHAs, and any answer you'd have to guess.
-3. **Consent:** never tick a privacy, terms or declaration box on your own. The candidate ticks it, or tells you to
+3. **Consent:** `data/apply-answers.yaml` holds the candidate's own standard answers and is for Self apply; don't fill in or
+   change it for them. Never tick a privacy, terms or declaration box on your own. The candidate ticks it, or tells you to
    after you name the notice and link it.
 4. **Show it:** list every answer and attached file, the employer and the role, and ask "Send this application?"
 5. **Send** only after a clear yes in chat, given after that list, for that application. A yes covers one application.

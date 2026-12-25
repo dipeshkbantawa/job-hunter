@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, atscheck, coverletter, cvbuild, selfapply
+from . import __version__, atscheck, coverletter, cvbuild, myanswers, selfapply
 from .cvtex import render_tex
 from .links import region
 from .matcher import korean_required
@@ -320,6 +320,8 @@ def make_handler(cfg, tracker, token):
                 ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
                 return self._send(200, p.read_bytes(), ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""),
                                   re.sub(r'[^\w.-]', "_", p.name))
+            if url.path == "/api/my-answers":
+                return self._send(200, myanswers.screen(root))
             if url.path == "/api/apply":
                 return self._send(200, applying.current.snapshot() if applying.current else {"state": "none"})
             if url.path == "/api/apply-shot":
@@ -338,7 +340,7 @@ def make_handler(cfg, tracker, token):
             path = urlparse(self.path).path
             if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
                             "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft",
-                            "/api/apply-start", "/api/apply-do"):
+                            "/api/apply-start", "/api/apply-do", "/api/my-answers"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -378,9 +380,13 @@ def make_handler(cfg, tracker, token):
                         raise ValueError("Unknown step.")
                     args = {"review": str(body.get("review") or "")} if action == "send" else \
                         {"url": str(body.get("url") or "")} if action == "open" else \
-                        {"values": body.get("values") if isinstance(body.get("values"), dict) else {}} if action in ("fill", "next", "review") else {}
+                        {"values": body.get("values") if isinstance(body.get("values"), dict) else {},
+                         "remember": body.get("remember") if isinstance(body.get("remember"), list) else []} if action in ("fill", "next", "review") else {}
                     now.do(action, **args)
                     return self._send(200, now.snapshot())
+                if path == "/api/my-answers":
+                    myanswers.save(root, body)
+                    return self._send(200, myanswers.screen(root))
                 if path == "/api/apply-start":
                     row = self._row({"id": [str(body.get("id", ""))]})
                     if not row:
