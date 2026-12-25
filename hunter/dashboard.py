@@ -10,6 +10,7 @@ import secrets
 import shutil
 import webbrowser
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -68,18 +69,23 @@ def _ats_check(path: Path):
     return _ATS[key]
 
 
+@lru_cache(maxsize=4096)
+def _gap(text: str, description: str, skills: tuple):
+    """The ad's keywords in the CV, missing from it, and there in another form. Remembered until the CV or the ad changes."""
+    gap = atscheck.keyword_gap(text, [description], skills)
+    missing = [t for t, _, ok in gap if not ok]
+    return [t for t, _, ok in gap if ok], missing, [t for t in missing if atscheck.similar_term(t, text)]
+
+
 def _ats(cv: Path, kind: str, description: str, skills):
     """ATS format score of the CV you'd send, plus how many of the ad's keywords that CV contains."""
     score, issues, text = _ats_check(cv)
     out = {"score": score, "cv": kind, "file": cv.name, "issues": issues, "keywords": None, "have": [], "missing": [],
            "similar": []}
     if description and text:
-        gap = atscheck.keyword_gap(text, [description], skills)
-        if gap:
-            out["have"] = [t for t, _, ok in gap if ok]
-            out["missing"] = [t for t, _, ok in gap if not ok]
-            out["similar"] = [t for t in out["missing"] if atscheck.similar_term(t, text)]
-            out["keywords"] = round(100 * len(out["have"]) / len(gap))
+        have, missing, similar = _gap(text, description, tuple(skills))
+        if have or missing:
+            out.update(have=have, missing=missing, similar=similar, keywords=round(100 * len(have) / len(have + missing)))
     return out
 
 

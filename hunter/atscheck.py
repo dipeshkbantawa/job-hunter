@@ -8,6 +8,7 @@ length - and how well your keywords cover the jobs you are targeting.
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 # Terms recruiters' ATS filters commonly look for in IT support / infra / cloud / security roles.
@@ -86,12 +87,13 @@ def extract(path: Path):
 def norm(text: str) -> str:
     t = " " + re.sub(r"\s+", " ", text.lower()) + " "
     for a, b in ALIASES.items():
-        t = re.sub(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", b, t)
+        if a in t:  # the plain check is much faster than the pattern, and most aliases aren't there
+            t = re.sub(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", b, t)
     return t
 
 
 def has_term(term: str, ntext: str) -> bool:
-    return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"s?(?![a-z0-9])", ntext) is not None  # plural ok
+    return term in ntext and re.search(r"(?<![a-z0-9])" + re.escape(term) + r"s?(?![a-z0-9])", ntext) is not None  # plural ok
 
 
 SUFFIX = re.compile(r"(?:ations?|ating|ated?|ates|ments?|ings?|ers?|ors?|ions?|ies|ied|ed|es|al|ly|e|s|y)$")
@@ -99,11 +101,16 @@ SUFFIX = re.compile(r"(?:ations?|ating|ated?|ates|ments?|ings?|ers?|ors?|ions?|i
 
 def stems(text: str) -> list:
     """The words of a text without their endings, so onboard, onboarding and onboarded compare equal."""
+    return list(_stems(text))
+
+
+@lru_cache(maxsize=256)
+def _stems(text: str) -> tuple:
     out = []
     for w in re.findall(r"[a-z0-9][a-z0-9+#]*", norm(text)):
         s = SUFFIX.sub("", w)
         out.append(s if len(s) >= 4 else w)
-    return out
+    return tuple(out)
 
 
 def similar_term(term: str, text: str) -> bool:
