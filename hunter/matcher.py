@@ -156,6 +156,15 @@ def visa_status(job) -> str:
     return "open" if OPEN_INTL.search(text) else ""
 
 
+def cap_source(scored: list, source: str, limit: int):
+    """Split [(job, score, ...)] into (kept, dropped): only the `limit` best-scoring jobs of `source` are kept, so one
+    large job site can't bury the others. Newer ads win a tie."""
+    ours = sorted((s for s in scored if s[0].source == source), key=lambda s: (s[1], s[0].posted), reverse=True)
+    dropped = ours[max(0, limit):]
+    gone = {s[0].id for s in dropped}
+    return [s for s in scored if s[0].id not in gone], dropped
+
+
 def score(job, search: dict, cv_tokens: set):
     """0-100: title fit (40) + listed skills found (40) + overlap with CV vocabulary (20)."""
     text = job.text

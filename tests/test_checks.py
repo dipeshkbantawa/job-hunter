@@ -3,8 +3,9 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from hunter import atscheck, cvbuild, links
+from hunter import atscheck, cvbuild, links, matcher, sources
 from hunter.sources import Job
 from hunter.tracker import Tracker
 
@@ -64,13 +65,58 @@ class Keywords(unittest.TestCase):
 class Searches(unittest.TestCase):
     def test_searches(self):
         out = links.job_searches({"search": {"keywords": ["network engineer", "IT support", "cloud engineer"], "regions": ["Remote", "Dubai", "Australia"]}})
-        self.assertEqual([(r["region"], len(r["links"])) for r in out[:3]], [("Dubai / UAE", 6), ("Australia", 9), ("Remote", 3)])
+        self.assertEqual([(r["region"], len(r["links"])) for r in out[:3]], [("Dubai / UAE", 19), ("Australia", 12), ("Remote", 3)])
         visa = [x["url"] for x in out[0]["links"] if x["visa"]]
-        self.assertEqual(len(visa), 3)
-        self.assertTrue(all("visa+sponsorship" in u and "location=Dubai" in u for u in visa))
+        linkedin = [u for u in visa if "linkedin" in u]
+        self.assertEqual((len(linkedin), len(visa)), (3, 3))
+        self.assertTrue(all("visa+sponsorship" in u and "location=Dubai" in u for u in linkedin))
+        self.assertIn("https://visasponsor.jobs/jobs?country=AU&keywords=IT+support", [x["url"] for x in out[1]["links"] if x["visa"]])
+        self.assertIn("Bayt: IT support", [x["text"] for x in out[0]["links"]])
         self.assertTrue(all("f_WT=2" in x["url"] and not x["visa"] for x in out[2]["links"]))
         self.assertIn("https://au.seek.com/it-support-visa-sponsorship-jobs", [x["url"] for x in out[1]["links"]])
-        self.assertEqual({r["region"] for r in out[3:]}, {"New Zealand", "Singapore", "Malaysia", "Hong Kong", "Thailand", "Philippines", "Indonesia"})
+        self.assertEqual({r["region"] for r in out[3:-1]}, {"New Zealand", "Singapore", "Malaysia", "Hong Kong", "Thailand", "Philippines", "Indonesia"})
+
+
+class Feeds(unittest.TestCase):
+    def feed(self, results, fn, *args):
+        with mock.patch.object(sources, "_get") as get:
+            get.return_value.json.return_value = results
+            return list(fn(*args)), get.call_args[0][1]
+
+    def test_singapore_drops_pay_too_low_for_a_visa_and_loose_matches(self):
+        def ad(title, low, top):
+            return {"title": title, "salary": {"minimum": low, "maximum": top, "type": {"salaryType": "Monthly"}}, "postedCompany": {"name": "Acme"},
+                    "metadata": {"jobDetailsUrl": f"https://mcf.example/{title}/{top}", "newPostingDate": "2026-12-25"}, "skills": [{"skill": "Linux"}]}
+        jobs, _ = self.feed({"results": [ad("Network Engineer", 7000, 9000), ad("Network Engineer", 4000, 5000), ad("Sales Manager", 9000, 12000),
+                                         {**ad("Network Engineer II", 0, 0), "salary": None}]}, sources.mycareersfuture, "network engineer")
+        self.assertEqual([j.title for j in jobs], ["Network Engineer", "Network Engineer II"])
+        self.assertEqual((jobs[0].company, jobs[0].location, jobs[0].posted, jobs[0].remote), ("Acme", "Singapore", "2026-12-25", False))
+        self.assertIn("Pay: S$7,000-9,000 a month", jobs[0].description)
+        self.assertIn("Singpass", jobs[1].description)
+
+    def test_one_site_cannot_bury_the_others(self):
+        def job(source, n):
+            return Job(source, f"Engineer {n}", "Acme", f"https://{source}.example/{n}", posted=f"2026-12-{n:02}")
+        scored = [(job("mycareersfuture", 1), 50, []), (job("mycareersfuture", 2), 90, []), (job("mycareersfuture", 3), 50, []), (job("lever", 1), 30, [])]
+        kept, dropped = matcher.cap_source(scored, "mycareersfuture", 2)
+        self.assertEqual([j.title for j, *_ in kept], ["Engineer 2", "Engineer 3", "Engineer 1"])
+        self.assertEqual([j.posted for j, *_ in dropped], ["2026-12-01"])
+
+    def test_smartrecruiters_opens_only_ads_in_your_regions(self):
+        listed = {"content": [{"id": "1", "name": "IT Engineer", "location": {"fullLocation": "Austin, United States"}},
+                              {"id": "2", "name": "IT Engineer", "location": {"fullLocation": "Auckland, New Zealand"}}]}
+        with mock.patch.object(sources, "_get") as get:
+            get.return_value.json.side_effect = [listed, {"postingUrl": "https://s.example/2"}]
+            jobs = list(sources.smartrecruiters("acme", ["IT"], ["New Zealand"]))
+        self.assertEqual([(j.url, j.location) for j in jobs], [("https://s.example/2", "Auckland, New Zealand")])
+
+    def test_himalayas_keeps_jobs_open_to_the_home_country(self):
+        ads = {"jobs": [{"title": "Network Engineer", "guid": "https://h.example/1", "locationRestrictions": ["India", "Nepal"]},
+                        {"title": "Network Engineer", "guid": "https://h.example/2", "locationRestrictions": []}]}
+        jobs, params = self.feed(ads, sources.himalayas, "network engineer", "Nepal")
+        self.assertEqual(params["country"], "Nepal")
+        self.assertTrue(all(links.matches(j, "Remote") for j in jobs))
+        self.assertEqual(self.feed(ads, sources.himalayas, "network engineer")[1]["worldwide"], "true")
 
 
 class HandAdded(unittest.TestCase):

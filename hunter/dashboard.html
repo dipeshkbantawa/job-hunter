@@ -159,7 +159,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
   </div>
   <div class="card" id="sitesbox" hidden>
     <div class="gaphead"><div><b>Career sites</b> <span class="muted">· employers you follow and the job sites where you keep a profile</span></div>
-      <div class="row" style="margin:0"><button id="searchesbtn" title="Ready-made LinkedIn and Seek job searches for your roles and countries">Job searches</button><button id="regionsbtn">Regions</button><button id="addsite" class="primary">Add site</button></div></div>
+      <div class="row" style="margin:0"><button id="searchesbtn" title="Ready-made searches on LinkedIn, Seek and local job sites for your roles and countries">Job searches</button><button id="regionsbtn">Regions</button><button id="addsite" class="primary">Add site</button></div></div>
     <div class="tablebox"><table class="gaps">
       <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th>New-job checks</th><th></th><th></th></tr></thead>
       <tbody id="siterows"></tbody>
@@ -774,13 +774,13 @@ async function addRegion(name) {
   toast("Added region " + name + " (lowest priority)", 4000);
   return true;
 }
-// LinkedIn and Seek block automated reading, so these open in the candidate's own browser and nothing is read from them.
+// These sites block or forbid automated reading, so these open in the candidate's own browser and nothing is read from them.
 function openSearches() {
   if (!D?.searches) return toast(D ? "Restart the dashboard to use this." : "Still loading. Try again in a moment.", 5000);
   const dlg = $("skilldlg");
   dlg.className = "wide";
-  dlg.replaceChildren(el("h3", {}, "Job searches: LinkedIn and Seek"),
-    el("p", {class: "muted", style: "font-size:13px"}, "They open in your own browser. LinkedIn and Seek don't let other programs read jobs or apply, so when you like one, use Add job and paste its text. If its Apply button leads to the employer's site, copy that address into Job link."),
+  dlg.replaceChildren(el("h3", {}, "Job searches"),
+    el("p", {class: "muted", style: "font-size:13px"}, "They open in your own browser. These sites don't let other programs read their jobs, so when you like one, use Add job and paste its text. If its Apply button leads to the employer's site, copy that address into Job link."),
     ...D.searches.flatMap(r => [el("h4", {}, r.region), el("div", {class: "row"}, ...r.links.map(l =>
       el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer", class: "chip " + (l.visa ? "good" : "")}, l.text)))]),
     el("p", {class: "muted", style: "font-size:12.5px"}, "A search for ads that mention a visa also finds ads that say no sponsorship, so read that line first. To get new ones by email, turn on the job alert on the results page. JobStreet and Jobsdb are Seek's sites in Asia."),

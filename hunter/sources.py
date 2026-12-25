@@ -19,7 +19,8 @@ from urllib.parse import urlparse
 import requests
 import yaml
 
-from .links import region
+from .links import matches, region
+from .matcher import relevant
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (personal job-hunter script)"}
 TIMEOUT = 25
@@ -106,6 +107,35 @@ def jobicy_geo(geo):
     yield from _jobicy_jobs(_get("https://jobicy.com/api/v2/remote-jobs", {"count": 100, "geo": geo}).json())
 
 
+def himalayas(keyword, country=""):
+    """Remote jobs you can do from `country` (search.home_country), or open worldwide when it isn't set."""
+    params = {"q": keyword, "sort": "recent", "ai_training": "hide", **({"country": country} if country else {"worldwide": "true"})}
+    for j in _get("https://himalayas.app/jobs/api/search", params).json().get("jobs", []):
+        # the country filter already checked the long list of allowed countries
+        where = f"International (includes {country})" if country and j.get("locationRestrictions") else "Worldwide"
+        yield Job("himalayas", j.get("title", ""), j.get("companyName", ""), j.get("applicationLink") or j.get("guid", ""), where,
+                  to_date(j.get("pubDate")), j.get("categories") or [], strip_html(j.get("description") or j.get("excerpt")))
+
+
+def mycareersfuture(keyword, min_pay=6000):
+    """Singapore's government job site. Its search is loose, so only titles that fit the keyword are kept, and ads whose
+    top pay is under `min_pay` a month are dropped: the Employment Pass starts at S$6,000 from January 2027, more with age."""
+    data = _get("https://api.mycareersfuture.gov.sg/v2/jobs",
+                {"search": keyword, "limit": 100, "page": 0, "sortBy": "new_posting_date"}).json()
+    for j in data.get("results", []):
+        title, meta, pay = j.get("title") or "", j.get("metadata") or {}, j.get("salary") or {}
+        low, top = pay.get("minimum") or 0, pay.get("maximum") or 0
+        monthly = (pay.get("type") or {}).get("salaryType") == "Monthly"
+        if not relevant(Job("mycareersfuture", title, "", ""), [keyword]) or (monthly and 0 < top < min_pay):
+            continue
+        company = (j.get("hiringCompany") or j.get("postedCompany") or {}).get("name", "")
+        text = (f"Pay: S${low:,}-{top:,} a month. " if monthly and top else "") + (
+            "Applying on MyCareersFuture needs a Singapore login (Singpass), so apply on the employer's own site. ")
+        skills = ", ".join(s.get("skill", "") for s in j.get("skills") or [])
+        yield Job("mycareersfuture", title, company, meta.get("jobDetailsUrl", ""), "Singapore", to_date(meta.get("newPostingDate")),
+                  [], f"{text}{strip_html(j.get('description'))} Skills: {skills}", False)
+
+
 def google_cse(keyword, api_key, cx, max_age_days=7):
     """Google Programmable Search over ATS job boards (needs your own API key + cx)."""
     q = (f'"{keyword}" remote (site:boards.greenhouse.io OR site:jobs.lever.co OR '
@@ -149,21 +179,6 @@ def arbeitnow(_keyword=None):
         yield Job("arbeitnow", j.get("title", ""), j.get("company_name", ""), j.get("url", ""),
                   j.get("location", ""), to_date(j.get("created_at")), j.get("tags") or [],
                   strip_html(j.get("description")), bool(j.get("remote")))
-
-
-@lru_cache(maxsize=None)
-def _himalayas_raw():
-    return _get("https://himalayas.app/jobs/api", {"limit": 100}).json().get("jobs", [])
-
-
-def himalayas(_keyword=None):
-    for j in _himalayas_raw():
-        loc = j.get("locationRestrictions") or []
-        yield Job("himalayas", j.get("title", ""), j.get("companyName", ""),
-                  j.get("applicationLink") or j.get("guid", ""),
-                  ", ".join(loc) if isinstance(loc, list) else str(loc) or "Remote",
-                  to_date(j.get("pubDate")), j.get("categories") or [],
-                  strip_html(j.get("description") or j.get("excerpt")))
 
 
 @lru_cache(maxsize=None)
@@ -215,29 +230,31 @@ def ashby(company):
                   bool(j.get("isRemote")) or _is_remote(loc))
 
 
-def smartrecruiters(company, keywords=()):
+def smartrecruiters(company, keywords=(), regions=()):
     """The list has no descriptions and big employers post thousands of jobs, so search by keyword and
-    fetch the details of the hits only."""
+    fetch the details of the hits in your regions only."""
     base = f"https://api.smartrecruiters.com/v1/companies/{company}/postings"
     seen = {}
     for kw in keywords:
         for j in _get(base, {"q": kw, "limit": 100}).json().get("content", []):
             seen[j["id"]] = j
     for jid, j in seen.items():
+        where = j.get("location") or {}
+        loc = where.get("fullLocation") or where.get("city") or ""
+        remote = bool(where.get("remote")) or _is_remote(loc)
+        if regions and not any(matches(Job("", j.get("name", ""), "", "", loc, remote=remote), r) for r in regions):
+            continue
         d = _get(f"{base}/{jid}").json()
         sections = (d.get("jobAd") or {}).get("sections") or {}
         text = " ".join(strip_html((sections.get(k) or {}).get("text"))
                         for k in ("jobDescription", "qualifications", "additionalInformation"))
-        where = j.get("location") or {}
-        loc = where.get("fullLocation") or where.get("city") or ""
         yield Job("smartrecruiters", j.get("name", ""), company,
                   d.get("postingUrl") or f"https://jobs.smartrecruiters.com/{company}/{jid}", loc,
-                  to_date(j.get("releasedDate")), [], text, bool(where.get("remote")) or _is_remote(loc))
+                  to_date(j.get("releasedDate")), [], text, remote)
 
 
-KEYWORD_SOURCES = {"remotive": remotive, "jobicy": jobicy}
-FEED_SOURCES = {"remoteok": remoteok, "arbeitnow": arbeitnow,
-                "himalayas": himalayas, "weworkremotely": weworkremotely}
+KEYWORD_SOURCES = {"remotive": remotive, "jobicy": jobicy, "himalayas": himalayas, "mycareersfuture": mycareersfuture}
+FEED_SOURCES = {"remoteok": remoteok, "arbeitnow": arbeitnow, "weworkremotely": weworkremotely}
 
 
 def _safe(label, gen):
@@ -257,9 +274,9 @@ def company_boards(search: dict) -> dict:
             for ats, key in own.items()}
 
 
-def _board_jobs(ats, slug, keywords):
+def _board_jobs(ats, slug, keywords, regions=()):
     if ats == "smartrecruiters":
-        return _safe(f"{ats}/{slug}", smartrecruiters(slug, keywords))
+        return _safe(f"{ats}/{slug}", smartrecruiters(slug, keywords, regions))
     return _safe(f"{ats}/{slug}", {"greenhouse": greenhouse, "lever": lever, "ashby": ashby}[ats](slug))
 
 
@@ -269,10 +286,14 @@ def collect(search: dict) -> list:
     enabled = set(search.get("sources") or list(KEYWORD_SOURCES) + list(FEED_SOURCES) + list(boards))
     jobs = []
 
+    extra = {"himalayas": [search.get("home_country") or ""], "mycareersfuture": [search.get("singapore_min_pay", 6000)]}
+    if "Singapore" not in [region(r)["label"] for r in search.get("regions") or []]:
+        enabled.discard("mycareersfuture")
+
     for name, fn in KEYWORD_SOURCES.items():
         if name in enabled:
             for kw in keywords:
-                found = _safe(f"{name} '{kw}'", fn(kw))
+                found = _safe(f"{name} '{kw}'", fn(kw, *extra.get(name, [])))
                 print(f"  {name:<15} {kw!r:<30} {len(found)}")
                 jobs += found
 
@@ -292,7 +313,7 @@ def collect(search: dict) -> list:
     for ats, slugs in boards.items():
         if ats in enabled and slugs:
             with ThreadPoolExecutor(8) as pool:
-                found = [j for batch in pool.map(lambda s: _board_jobs(ats, s, keywords), slugs) for j in batch]
+                found = [j for batch in pool.map(lambda s: _board_jobs(ats, s, keywords, search.get("regions") or []), slugs) for j in batch]
             print(f"  {ats:<15} {str(len(slugs)) + ' companies':<30} {len(found)}")
             jobs += found
 

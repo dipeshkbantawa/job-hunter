@@ -42,6 +42,8 @@ search:
     - must reside in the US
     - "W2 only"
     - UAE nationals only
+    - UAEN                       # "UAE nationals" in Emirati employers' ads
+    - Nafis                      # programme that hires UAE nationals
     - Emiratized
   regions:                     # your priority order. Jobs outside these are dropped.
     - Remote                   # remote open worldwide / APAC / Asia (not "Remote - USA only")
@@ -55,7 +57,10 @@ search:
   max_age_days: 14
   # board_max_age_days: 7      # also age-limit company boards; `search --days 7` sets both for one run
   min_score: 30
-  sources: [remotive, jobicy, remoteok, arbeitnow, himalayas, weworkremotely, greenhouse, lever, ashby, smartrecruiters, careers]
+  sources: [remotive, jobicy, remoteok, arbeitnow, himalayas, weworkremotely, greenhouse, lever, ashby, smartrecruiters, careers, mycareersfuture]
+  home_country: Nepal          # remote jobs open to people living here (Himalayas)
+  singapore_min_pay: 6000     # S$ a month; drops MyCareersFuture ads that can't get an Employment Pass
+  singapore_max_jobs: 40      # keep only the best matches from MyCareersFuture, which lists thousands
   # companies.yaml already lists about 100 company boards; these lists add your own.
   # ashby_companies: []        # slug from jobs.ashbyhq.com/<slug>
   # smartrecruiters_companies: []   # slug from jobs.smartrecruiters.com/<slug>

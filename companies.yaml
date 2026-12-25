@@ -4,14 +4,16 @@
 greenhouse:
   [coupang, careem, sendbird, canonical, gitlab, stripe, cloudflare, datadog, elastic, mongodb, okta, twilio, dropbox,
    pagerduty, fastly, vercel, airtable, figma, discord, reddit, coinbase, binance, ripple, consensys, remote, gusto,
-   cultureamp, pushpay, deliveroo, tamara, wise, thunes, xendit, thoughtworks, tailscale, newrelic, sumologic, zscaler,
+   cultureamp, pushpay, deliveroo, tamara, wise, thunes, xendit, tailscale, newrelic, sumologic, zscaler,
    rubrik, kaseya, bitwarden, lastpass, huntress, grafanalabs, netlify, planetscale, cockroachlabs, yugabyte,
-   databricks, krafton, daangn, moloco]
+   databricks, krafton, daangn, moloco, okx, bybit, airtrunk, nearmap, netskope, jamf, ninjaone, intercom, connectwise,
+   exclaimer, thetradedesk, rocketlab]
 lever:
-  [ninjavan, deputy, binance, palantir, spotify, wealthfront, jobandtalent, crypto, cred, tala, sysdig, outreach]
+  [ninjavan, deputy, binance, palantir, spotify, wealthfront, jobandtalent, crypto, cred, tala, sysdig, outreach, aldar, megaport, nium,
+   kinsta, jumpcloud, iru]
 ashby:
-  [ramp, notion, linear, openai, posthog, sentry, render, supabase, replit, semgrep, vanta, drata, 1password, cursor,
+  [ramp, notion, linear, openai, posthog, sentry, render, supabase, replit, semgrep, vanta, drata, 1password,
    perplexity, runway, airwallex, zip, multiverse, lemonade, synthesia, elevenlabs, harvey, mercor, langchain, n8n,
-   hopper, oyster, ashby]
+   hopper, oyster, ashby, xero, halter, auror, tracksuit, sitemate, siteminder, sophos, ziina, leantech]
 smartrecruiters:
-  [Canva, Wise, Experian, ServiceNow]
+  [Canva, Wise, Experian, ServiceNow, EtihadAirways5, grab, nextdc, airnewzealand, siteminder, freshworks, partly]

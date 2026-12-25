@@ -22,12 +22,22 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Dashboard Career sites tab: **Job searches**, ready-made LinkedIn and Seek searches for your roles in each of your
   regions, with ads that mention a visa or relocation first, plus Seek's sites in the rest of Asia (JobStreet, Jobsdb).
   They open in your own browser; nothing is read from those sites.
+- Search reads **MyCareersFuture**, Singapore's government job site. It skips ads that pay less than an Employment Pass
+  needs (`search.singapore_min_pay`, S$6,000 a month from January 2027) and notes that applying there needs a Singapore
+  login, so you apply on the employer's own site. Only the best 40 matches are kept (`search.singapore_max_jobs`).
+- Search covers 34 more company job boards, mostly employers with jobs in New Zealand, the UAE, Singapore and Australia.
+- **Job searches** also covers local job sites (Bayt, Naukrigulf, GulfTalent, Dubizzle, Trade Me,
+  Michael Page, JobKorea, Wanted, Kowork, Merojob, Kumarijob) and boards that list only jobs with a visa or relocation
+  (VisaSponsor.jobs, Relocate.me).
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
   built the letter.
 
 ### Fixed
+- Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
+- Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
+  only the newest page of all jobs, which almost never had a match.
 - `search` no longer deletes jobs you added by hand when they are outside your regions, such as an office job in London.
 - Adding a job from a site that refuses the reader ("403 Forbidden", such as Hyatt) no longer saves the error page as the job.
 - A dashboard page left open while the dashboard restarts keeps working. Before, every button answered "forbidden" until you

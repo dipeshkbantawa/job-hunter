@@ -25,7 +25,8 @@ REGIONS = {
         "label": "New Zealand", "linkedin": "New Zealand", "indeed": "nz.indeed.com",
         "jobicy": "new-zealand",
         "match": ["new zealand", "auckland", "wellington", "christchurch", "hamilton nz"],
-        "local": {"Seek NZ": "https://nz.seek.com/{slug}-jobs/in-All-New-Zealand"},
+        "local": {"Seek NZ": "https://nz.seek.com/{slug}-jobs/in-All-New-Zealand",
+                  "Trade Me": "https://www.trademe.co.nz/a/jobs/it/search?search_string={q}"},
     },
     "south korea": {
         "label": "South Korea", "linkedin": "South Korea", "indeed": "kr.indeed.com",
@@ -99,6 +100,24 @@ SEEK = {"Australia": ("Seek", "au.seek.com", True), "New Zealand": ("Seek", "nz.
         "Philippines": ("JobStreet", "ph.jobstreet.com", False), "Indonesia": ("JobStreet", "id.jobstreet.com", False)}
 
 
+# VisaSponsor.jobs lists only jobs whose employer sponsors. Its terms forbid automated use, so it is a link too.
+VISA_BOARD = {"Australia": "AU", "New Zealand": "NZ", "Singapore": "SG"}  # it has no UAE or South Korea jobs
+# Boards with one page for all IT jobs.
+ONE_PAGE = {"Dubai / UAE": [("Michael Page: technology jobs", "https://www.michaelpage.ae/jobs/technology/united-arab-emirates")]}
+RELOCATION = {"region": "Any country, relocation paid or visa sponsored", "abroad": True, "links": [
+    {"text": "Relocate.me: tech jobs", "visa": True, "url": "https://relocate.me/international-jobs"},
+    {"text": "VisaSponsor.jobs: IT support", "visa": True, "url": "https://visasponsor.jobs/jobs?keywords=IT+support"}]}
+
+
+def board_rows(label: str, r: dict, keywords: list) -> list:
+    """The country's other job boards, one search per kind of role. Seek and MyCareersFuture are covered elsewhere."""
+    rows = [{"text": f"VisaSponsor: {kw}", "visa": True, "url": f"https://visasponsor.jobs/jobs?country={VISA_BOARD[label]}&keywords={quote_plus(kw)}"}
+            for kw in keywords if label in VISA_BOARD]
+    rows += [{"text": f"{board}: {kw}", "visa": False, "url": url.format(q=quote(kw), slug=kw.lower().replace(" ", "-"))}
+             for board, url in r["local"].items() if not re.match(r"Seek|JobStreet|MyCareersFuture", board) for kw in keywords]
+    return rows + [{"text": text, "visa": False, "url": url} for text, url in ONE_PAGE.get(label, [])]
+
+
 def seek_link(country: str, keyword: str) -> dict:
     """In Australia and New Zealand ads say when they sponsor, so search for that too."""
     name, host, visa = SEEK[country]
@@ -125,13 +144,14 @@ def job_searches(cfg: dict) -> list:
                     (f"LinkedIn {group}: new this week", anyof, 7)]:
                 rows.append({"text": text, "visa": "mentions a visa" in text, "url": f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(query)}"
                                                           f"&location={quote_plus(r['linkedin'])}{where}&f_TPR=r{days * 86400}&sortBy=DD"})
+        rows += board_rows(r["label"], r, [words[0] for words in groups.values()])
         rows.sort(key=lambda x: not x["visa"])
         rows += [seek_link(r["label"], w) for w in search.get("keywords") or []] if r["label"] in SEEK else []
         out.append({"region": r["label"], "abroad": abroad, "links": rows})
     out.sort(key=lambda x: not x["abroad"])
     followed = {x["region"] for x in out}
     return out + [{"region": country, "abroad": True, "links": [seek_link(country, words[0]) for words in groups.values()]}
-                  for country in SEEK if country not in followed]
+                  for country in SEEK if country not in followed] + [RELOCATION]
 
 
 def company_pages(cfg: dict, name: str) -> list:

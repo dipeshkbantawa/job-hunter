@@ -111,13 +111,17 @@ def cmd_search(cfg, tracker, args):
         jobs += scan_all(cfg, s.get("keywords") or [], tracker.has)
     cv_tokens = cv_tokens_for(cfg)
     kept = new = offers = refused = 0
-    per_region = {}
+    per_region, scored = {}, []
     for job in jobs:
         if not matcher.passes(job, s) or blacklisted(cfg, job.company):
             continue
         sc, matched = matcher.score(job, s, cv_tokens)
-        if sc < s.get("min_score", 0):
-            continue
+        if sc >= s.get("min_score", 0):
+            scored.append((job, sc, matched))
+    scored, extra = matcher.cap_source(scored, "mycareersfuture", s.get("singapore_max_jobs", 40))
+    for job, *_ in extra:
+        tracker.forget_new(job.id)
+    for job, sc, matched in scored:
         rank, region = matcher.match_region(job, s) or (None, None)
         visa = matcher.visa_status(job)
         if visa == "no" and region != "Remote" and s.get("drop_no_sponsorship", True):
@@ -134,6 +138,8 @@ def cmd_search(cfg, tracker, args):
     for name in s.get("regions") or []:
         label = links.region(name)["label"]
         print(f"  {label:<15} {per_region.get(label, 0)}")
+    if extra:
+        print(f"  MyCareersFuture: kept the best {s.get('singapore_max_jobs', 40)}, left out {len(extra)} more")
     print(f"  visa/relocation offered: {offers}   dropped (ad says no sponsorship): {refused}")
     print("\nTop unapplied matches (region priority, then score):")
     rows = tracker.list("new", s.get("min_score", 0), args.limit)
