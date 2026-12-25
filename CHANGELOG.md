@@ -25,6 +25,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   built the letter.
 
 ### Fixed
+- A dashboard page left open while the dashboard restarts keeps working. Before, every button answered "forbidden" until you
+  reloaded the page.
 - Autofill no longer types your own name into a relative's, parent's or emergency contact's name box.
 - Pages opened by `apply`, `update-cv` and Self apply fill the whole browser window.
 

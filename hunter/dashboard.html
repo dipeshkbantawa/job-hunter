@@ -179,7 +179,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
 </div>
 <div class="toast" id="toast"></div>
 <script>
-const TOKEN = "__TOKEN__";
+let TOKEN = "__TOKEN__";
 const PIPE = ["offer","interview","assessment","responded","applied","evaluated","saved"];
 const CLOSED = ["hired","rejected","discarded","skipped"];
 const VISA = {"visa+relocation":["good","Visa + relocation"],"visa":["good","Visa sponsorship"],
@@ -237,9 +237,7 @@ async function copyText(text, done) {
 }
 async function quickTailor(j, btn) {
   btn.disabled = true; btn.textContent = "Tailoring…";
-  const r = await fetch("/api/tailor", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-    body: JSON.stringify({id: j.id})});
-  const out = await r.json().catch(() => ({}));
+  const [r, out] = await postJSON("/api/tailor", {id: j.id});
   btn.disabled = false; btn.textContent = "Quick-tailor CV";
   if (!r.ok) return toast(out.error || "Could not tailor: " + r.status, 6000);
   await load();
@@ -346,8 +344,7 @@ function openAddJob() {
       : {url: pasteUrl.value, text: text.value, title: title.value, company: company.value, location: location.value};
     if (mode === "paste" && !(title.value.trim() && text.value.trim())) return toast("Enter the job title and paste its description.", 4000);
     add.disabled = true; add.textContent = mode === "link" ? "Reading the ad…" : "Adding…";
-    const r = await fetch("/api/add", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
-    const out = await r.json().catch(() => ({}));
+    const [r, out] = await postJSON("/api/add", body);
     add.disabled = false; add.textContent = "Add job";
     if (!r.ok) {
       if (mode === "link" && /read|description/i.test(out.error || "")) {  // the site blocked reading: switch to pasting
@@ -754,7 +751,12 @@ function renderSites() {
   }));
 }
 async function postJSON(path, body) {
-  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
+  const send = () => fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
+  let r = await send();
+  if (r.status === 403) {  // the dashboard was restarted since this page opened: get the new key and try once more
+    const fresh = (await (await fetch("/", {cache: "no-store"})).text()).match(/let TOKEN = "([\w-]+)"/);
+    if (fresh && fresh[1] !== TOKEN) { TOKEN = fresh[1]; r = await send(); }
+  }
   return [r, await r.json().catch(() => ({}))];
 }
 async function removeSite(s) {
@@ -851,9 +853,7 @@ function openAddSkill(term) {
   const check = el("input", {type: "checkbox"});
   const add = el("button", {class: "primary", disabled: "", onclick: async () => {
     add.disabled = true; add.textContent = "Adding…";
-    const r = await fetch("/api/cv-skill", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-      body: JSON.stringify({skill: name.value, group: group.value})});
-    const out = await r.json().catch(() => ({}));
+    const [r, out] = await postJSON("/api/cv-skill", {skill: name.value, group: group.value});
     if (!r.ok) { add.disabled = false; add.textContent = "Add and rebuild CV"; return toast(out.error || "Could not add it: " + r.status); }
     dlg.close();
     await load();
@@ -922,8 +922,7 @@ function renderDetail() {
   const note = el("input", {placeholder: "Note (optional)", maxlength: "500"});
   const save = el("button", {class: "primary", onclick: async () => {
     save.disabled = true;
-    const r = await fetch("/api/status", {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN},
-      body: JSON.stringify({id: j.id, status: statusSel.value, note: note.value})});
+    const [r] = await postJSON("/api/status", {id: j.id, status: statusSel.value, note: note.value});
     save.disabled = false;
     if (r.ok) { toast(j.company + " → " + statusSel.value); await load(); } else toast("Could not save: " + r.status);
   }}, "Save status");
