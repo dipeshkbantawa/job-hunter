@@ -81,6 +81,17 @@ def match_answer(desc: str, answers: dict) -> str:
     return best if best_share >= MIN_QUESTION_MATCH else ""
 
 
+def letter_text(folder: Path, cv_path: Path) -> str:
+    """The job's cover letter as plain text, from the greeting on, or '' if there isn't one."""
+    from . import coverletter, cvbuild
+    try:
+        letter = coverletter.load(folder)
+        return coverletter.to_text(coverletter.clean(letter), cvbuild.load(cv_path), header=False) if letter else ""
+    except (ValueError, OSError, KeyError) as e:
+        print(f"    ! could not read cover.yaml: {e}")
+        return ""
+
+
 def _profile_values(profile: dict) -> dict:
     v = {k: str(val) for k, val in profile.items() if val not in (None, "")}
     if "full_name" not in v and ("first_name" in v or "last_name" in v):
@@ -110,8 +121,10 @@ def unfilled(page) -> list:
     return labels
 
 
-def autofill(page, profile: dict, resume: Path = None, cover: Path = None, answers: dict = None) -> int:
-    """Fill empty text fields and file inputs across all frames. Returns number of fields touched."""
+def autofill(page, profile: dict, resume: Path = None, cover: Path = None, answers: dict = None,
+             letter: str = "") -> int:
+    """Fill empty text fields and file inputs across all frames. Returns number of fields touched.
+    `letter` goes into a cover letter text box, for forms that have a box instead of an upload."""
     values = _profile_values(profile)
     answers = dict(answers or {})
     filled = 0
@@ -136,8 +149,11 @@ def autofill(page, profile: dict, resume: Path = None, cover: Path = None, answe
                     el.fill(answers.pop(question))
                     filled += 1
                     continue
-                if el.evaluate("e => e.tagName") == "TEXTAREA":
-                    continue  # a long question never gets a contact detail
+                if el.evaluate("e => e.tagName") == "TEXTAREA":  # a long question never gets a contact detail
+                    if letter and re.search(r"cover.?letter|motivation", desc):
+                        el.fill(letter)
+                        filled += 1
+                    continue
                 for key, rx in FIELD_RULES:
                     if re.search(rx, desc) and key in values:
                         el.fill(values[key])
@@ -297,7 +313,10 @@ def apply_queue(cfg, rows, tracker, resume: Path, cover: Path = None, job_dir=No
                         continue
                     if folder:  # edits made while the browser is open count
                         answers = parse_answers(folder / "answers.md")
-                    n = autofill(current, profile, use_cv, use_cover, answers)
+                    # only a letter you have built (so reviewed) is typed into a form
+                    built = folder and job_cover and job_cover.exists()
+                    letter = letter_text(folder, cfg["_root"] / "cv.yaml") if built else ""
+                    n = autofill(current, profile, use_cv, use_cover, answers, letter)
                     print(f"    filled {n} field(s). Review every answer, complete the rest, then SUBMIT yourself.")
                     empty = unfilled(current)
                     if empty:

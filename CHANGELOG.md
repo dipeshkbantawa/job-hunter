@@ -4,6 +4,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 `hunter/__init__.py` (`python -m hunter --version`). Each release is tagged `vX.Y.Z` in git.
 
 ## [Unreleased]
+### Added
+- `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
+  built the letter.
 
 ## [0.6.0] - 2026-12-03
 ### Added
