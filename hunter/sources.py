@@ -136,6 +136,19 @@ def mycareersfuture(keyword, min_pay=6000):
                   [], f"{text}{strip_html(j.get('description'))} Skills: {skills}", False)
 
 
+def devopshunt(page):
+    """The newest jobs on one DevOps Hunt page, from the RSS feed the site publishes for it. Its terms forbid scraping, so
+    the pages themselves are never read: the feed gives only the title, company, place and date."""
+    seen = set()
+    for item in ET.fromstring(_get(f"https://www.devopshunt.com/jobs/{page}", {"format": "rss"}).content).iter("item"):
+        title, (company, _, place) = item.findtext("title", ""), item.findtext("description", "").partition(" · ")
+        if (title, company, place) in seen:  # some jobs are listed twice
+            continue
+        seen.add((title, company, place))
+        yield Job("devopshunt", title, company, item.findtext("link", ""), place, to_date(item.findtext("pubDate")), [],
+                  "Listed on DevOps Hunt. Open the page for the full ad.", _is_remote(place))
+
+
 def google_cse(keyword, api_key, cx, max_age_days=7):
     """Google Programmable Search over ATS job boards (needs your own API key + cx)."""
     q = (f'"{keyword}" remote (site:boards.greenhouse.io OR site:jobs.lever.co OR '
@@ -289,7 +302,7 @@ def _board_jobs(ats, slug, keywords, regions=()):
 def collect(search: dict) -> list:
     keywords = search.get("keywords") or []
     boards = company_boards(search)
-    enabled = set(search.get("sources") or list(KEYWORD_SOURCES) + list(FEED_SOURCES) + list(boards))
+    enabled = set(search.get("sources") or list(KEYWORD_SOURCES) + ["devopshunt"] + list(FEED_SOURCES) + list(boards))
     jobs = []
 
     extra = {"himalayas": [search.get("home_country") or ""], "mycareersfuture": [search.get("singapore_min_pay", 6000)]}
@@ -308,6 +321,12 @@ def collect(search: dict) -> list:
         for geo in filter(None, geos):
             found = _safe(f"jobicy geo={geo}", jobicy_geo(geo))
             print(f"  {'jobicy':<15} {'geo=' + geo:<30} {len(found)}")
+            jobs += found
+
+    if "devopshunt" in enabled:
+        for page in dict.fromkeys(p for r in search.get("regions") or [] for p in region(r).get("devopshunt") or []):
+            found = _safe(f"devopshunt {page}", devopshunt(page))
+            print(f"  {'devopshunt':<15} {page:<30} {len(found)}")
             jobs += found
 
     for name, fn in FEED_SOURCES.items():

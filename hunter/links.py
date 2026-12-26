@@ -9,6 +9,7 @@ ATS_SITES = ("site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site
 
 # match: words that place a job in this region (checked against the job's location and title).
 # jobicy: Jobicy geo filter for remote jobs open to that country.
+# devopshunt: DevOps Hunt pages whose RSS feed the search reads. Its remote feeds list only jobs tied to other countries.
 # local: country job boards; {q} = url-encoded keyword, {slug} = keyword-as-slug.
 REGIONS = {
     "remote": {
@@ -18,6 +19,7 @@ REGIONS = {
     },
     "australia": {
         "label": "Australia", "linkedin": "Australia", "indeed": "au.indeed.com", "jobicy": "australia",
+        "devopshunt": ["in/australia", "in/australia/role/cloud", "in/australia/role/infrastructure"],
         "match": ["australia", "sydney", "melbourne", "brisbane", "perth", "adelaide", "canberra"],
         "local": {"Seek AU": "https://au.seek.com/{slug}-jobs/in-All-Australia"},
     },
@@ -103,9 +105,16 @@ SEEK = {"Australia": ("Seek", "au.seek.com", True), "New Zealand": ("Seek", "nz.
 # VisaSponsor.jobs lists only jobs whose employer sponsors. Its terms forbid automated use, so it is a link too.
 VISA_BOARD = {"Australia": "AU", "New Zealand": "NZ", "Singapore": "SG"}  # it has no UAE or South Korea jobs
 # Boards with one page for all IT jobs.
-ONE_PAGE = {"Dubai / UAE": [("Michael Page: technology jobs", "https://www.michaelpage.ae/jobs/technology/united-arab-emirates")]}
+ONE_PAGE = {"Dubai / UAE": [("Michael Page: technology jobs", "https://www.michaelpage.ae/jobs/technology/united-arab-emirates"),
+                            ("DevOps Hunt: visa sponsored", "https://www.devopshunt.com/jobs/in/united-arab-emirates/visa-sponsorship")],
+            "Australia": [("DevOps Hunt: visa sponsored", "https://www.devopshunt.com/jobs/in/australia/visa-sponsorship"),
+                          ("DevOps Hunt: cloud", "https://www.devopshunt.com/jobs/in/australia/role/cloud"),
+                          ("DevOps Hunt: infrastructure", "https://www.devopshunt.com/jobs/in/australia/role/infrastructure")],
+            "Remote": [("DevOps Hunt: remote cloud", "https://www.devopshunt.com/jobs/remote/cloud"),
+                       ("DevOps Hunt: remote infrastructure", "https://www.devopshunt.com/jobs/remote/infrastructure")]}
 RELOCATION = {"region": "Any country, relocation paid or visa sponsored", "abroad": True, "links": [
     {"text": "Relocate.me: tech jobs", "visa": True, "url": "https://relocate.me/international-jobs"},
+    {"text": "DevOps Hunt: visa sponsored", "visa": True, "url": "https://www.devopshunt.com/jobs/visa-sponsorship"},
     {"text": "VisaSponsor.jobs: IT support", "visa": True, "url": "https://visasponsor.jobs/jobs?keywords=IT+support"}]}
 
 
@@ -115,7 +124,7 @@ def board_rows(label: str, r: dict, keywords: list) -> list:
             for kw in keywords if label in VISA_BOARD]
     rows += [{"text": f"{board}: {kw}", "visa": False, "url": url.format(q=quote(kw), slug=kw.lower().replace(" ", "-"))}
              for board, url in r["local"].items() if not re.match(r"Seek|JobStreet|MyCareersFuture", board) for kw in keywords]
-    return rows + [{"text": text, "visa": False, "url": url} for text, url in ONE_PAGE.get(label, [])]
+    return rows + [{"text": text, "visa": "visa" in text, "url": url} for text, url in ONE_PAGE.get(label, [])]
 
 
 def seek_link(country: str, keyword: str) -> dict:

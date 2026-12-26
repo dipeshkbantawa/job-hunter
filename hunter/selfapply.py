@@ -70,7 +70,7 @@ def form_url(url: str) -> str:
 
 
 # Sites that only list jobs. Their own apply step often wants an account, so look for the employer's form instead.
-LISTING = re.compile(r"(^|\.)(jobicy|weworkremotely|remoteok|remotive|arbeitnow|himalayas)\.(com|io|app|co\.uk)$", re.I)
+LISTING = re.compile(r"(^|\.)(jobicy|weworkremotely|remoteok|remotive|arbeitnow|himalayas|devopshunt)\.(com|io|app|co\.uk)$", re.I)
 SUFFIX = {"inc", "ltd", "llc", "gmbh", "limited", "corp", "co", "pty", "technologies", "technology", "software"}
 
 
@@ -117,6 +117,13 @@ def pick(value: str, options: list) -> str:
         return exact[0]
     starts = [t for t in texts if want and re.match(re.escape(want) + r"\b", t.lower())]
     return starts[0] if len(starts) == 1 else ""
+
+
+def home_city(value: str, options: list, country: str) -> str:
+    """The only place in a city search with this name in the candidate's own country: "Kathmandu" picks
+    "Kathmandu, Bagmati Province, Nepal", while "Lalitpur" never picks the one in India."""
+    here = {t for t in options if country and t.lower().startswith(value.lower() + ",") and t.lower().endswith(", " + country.lower())}
+    return here.pop() if len(here) == 1 else ""
 
 
 def classify(f: dict) -> str:
@@ -493,7 +500,8 @@ class Application:
         self.page.wait_for_timeout(250)
         found = self._options(f)
         same = lambda options: next((o["text"] for o in options if o["text"].lower() == value.lower()), "")
-        choice = same(found)  # exact only: "Lalitpur" must not become "Lalitpur, Uttar Pradesh, India"
+        choice = same(found)  # never a near match: "Lalitpur" must not become "Lalitpur, Uttar Pradesh, India"
+        city, _, country = (self.kit["values"].get("location") or "").partition(", ")
         typed = ""
         if not choice and loc.evaluate("e => e.tagName") == "INPUT":
             typed = self.searches.get(f["id"], "") if any(o["text"] == value for o in self.lists.get(f["id"], [])) else ""
@@ -506,6 +514,10 @@ class Application:
                 choice = same(found)
                 if choice:
                     break
+                if found and value == city:
+                    choice = home_city(city, [o["text"] for o in found], country.rpartition(", ")[2])
+                    if choice:
+                        break
         if choice:
             target = next(o for o in found if o["text"] == choice)
             frame.locator(f'[data-jh="{target["id"]}"]').first.click(timeout=5000)

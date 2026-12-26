@@ -37,7 +37,7 @@ ONE = """<form id=f novalidate><label for=n>Full name*</label><input id=n name=n
 <div id=err role=alert></div><button type=submit>Submit application</button></form>
 <footer><button type=button>Send</button></footer><script>
 const places=['Lalitpur, Uttar Pradesh, India','Patan, Bagmati Province, Nepal'],c=document.getElementById('c'),list=document.getElementById('list');
-c.oninput=()=>{list.replaceChildren(...(c.value.toLowerCase().startsWith('lalit')?places:[]).map(t=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=t;
+c.oninput=()=>{list.replaceChildren(...(c.value.toLowerCase().startsWith('lalit')?places:c.value==='Kathmandu'?['Kathmandu, Bagmati Province, Nepal','Kathmandu, Ohio, United States']:[]).map(t=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=t;
  d.onclick=()=>{document.querySelector('.slot').innerHTML='<span class=select__single-value></span>';document.querySelector('.select__single-value').textContent=t;c.value='';list.replaceChildren();};return d;}));};
 c.onkeydown=e=>{if(e.key==='Escape')list.replaceChildren();};
 if(MODE==='notice')document.getElementById('err').textContent='We use cookies';
@@ -82,6 +82,11 @@ class Rules(unittest.TestCase):
         self.assertEqual(pick("No", options), "No, I don't")
         self.assertEqual(pick("Maybe", options), "")
         self.assertEqual(pick("30 days", [{"text": "30 days"}, {"text": "30 days or more"}]), "30 days")
+
+    def test_home_city(self):
+        self.assertEqual(selfapply.home_city("Lalitpur", ["Lalitpur, Uttar Pradesh, India", "Patan, Bagmati Province, Nepal"], "Nepal"), "")
+        self.assertEqual(selfapply.home_city("Kathmandu", ["Kathmandu, Bagmati Province, Nepal"], ""), "")
+        self.assertEqual(selfapply.home_city("Springfield", ["Springfield, Ohio, USA", "Springfield, Texas, USA"], "USA"), "")  # two: the candidate chooses
 
     def test_care(self):
         care = lambda label: classify({"label": label})
@@ -325,6 +330,10 @@ class Forms(unittest.TestCase):
         self.assertFalse([f for f in s["fields"] if "trap" in f["label"]])
         self.assertEqual(s["buttons"]["submit"], "Submit application")
         self.assertEqual(self.sent, [])
+
+    def test_picks_the_city_in_your_own_country(self):
+        (self.root / "cv.yaml").write_text(CV.replace("Lalitpur", "Kathmandu"), encoding="utf-8")
+        self.assertEqual(self.field(self.start("/one"), "Location")["value"], "Kathmandu, Bagmati Province, Nepal")
 
     def test_sends_once_after_review(self):
         s = self.filled_one()

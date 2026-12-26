@@ -65,14 +65,14 @@ class Keywords(unittest.TestCase):
 class Searches(unittest.TestCase):
     def test_searches(self):
         out = links.job_searches({"search": {"keywords": ["network engineer", "IT support", "cloud engineer"], "regions": ["Remote", "Dubai", "Australia"]}})
-        self.assertEqual([(r["region"], len(r["links"])) for r in out[:3]], [("Dubai / UAE", 19), ("Australia", 12), ("Remote", 3)])
+        self.assertEqual([(r["region"], len(r["links"])) for r in out[:3]], [("Dubai / UAE", 20), ("Australia", 15), ("Remote", 5)])
         visa = [x["url"] for x in out[0]["links"] if x["visa"]]
         linkedin = [u for u in visa if "linkedin" in u]
-        self.assertEqual((len(linkedin), len(visa)), (3, 3))
+        self.assertEqual((len(linkedin), len(visa)), (3, 4))  # and DevOps Hunt
         self.assertTrue(all("visa+sponsorship" in u and "location=Dubai" in u for u in linkedin))
         self.assertIn("https://visasponsor.jobs/jobs?country=AU&keywords=IT+support", [x["url"] for x in out[1]["links"] if x["visa"]])
         self.assertIn("Bayt: IT support", [x["text"] for x in out[0]["links"]])
-        self.assertTrue(all("f_WT=2" in x["url"] and not x["visa"] for x in out[2]["links"]))
+        self.assertTrue(all(("f_WT=2" in x["url"] or "devopshunt.com/jobs/remote" in x["url"]) and not x["visa"] for x in out[2]["links"]))
         self.assertIn("https://au.seek.com/it-support-visa-sponsorship-jobs", [x["url"] for x in out[1]["links"]])
         self.assertEqual({r["region"] for r in out[3:-1]}, {"New Zealand", "Singapore", "Malaysia", "Hong Kong", "Thailand", "Philippines", "Indonesia"})
 
@@ -118,6 +118,15 @@ class Feeds(unittest.TestCase):
             full, bare = sources.lever("acme")
         self.assertEqual(full.description, "About us.\nWhat we need: BGP & MPLS CCNA\nWe sponsor visas.")
         self.assertEqual(bare.description, "")
+
+    def test_devopshunt_reads_only_its_feed(self):
+        item = "<item><title>Cloud Engineer</title><link>https://www.devopshunt.com/jobs/{}</link><pubDate>Thu, 24 Dec 2026 06:00:00 +0000</pubDate><description>Acme &#183; Sydney, NSW, Australia</description></item>"
+        with mock.patch.object(sources, "_get") as get:
+            get.return_value.content = f"<rss><channel>{item.format(1)}{item.format(2)}</channel></rss>".encode()
+            jobs = list(sources.devopshunt("in/australia"))
+        self.assertEqual(get.call_args[0], ("https://www.devopshunt.com/jobs/in/australia", {"format": "rss"}))
+        self.assertEqual([(j.title, j.company, j.location, j.posted, j.remote) for j in jobs], [("Cloud Engineer", "Acme", "Sydney, NSW, Australia", "2026-12-24", False)])
+        self.assertTrue(links.matches(jobs[0], "Australia"))
 
     def test_himalayas_keeps_jobs_open_to_the_home_country(self):
         ads = {"jobs": [{"title": "Network Engineer", "guid": "https://h.example/1", "locationRestrictions": ["India", "Nepal"]},

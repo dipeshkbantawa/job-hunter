@@ -51,9 +51,9 @@ TOPICS = [
 ABOUT_COMPANY = ("know_someone", "relatives", "worked_there")  # only when the question names this employer, or says "here" or "us"
 PERSONAL_TOPICS = ("transgender", "gender", "hispanic", "race", "veteran", "disability", "lgbtq", "orientation")
 BOARDS = {"weworkremotely.com": r"we ?work ?remotely", "jobicy.com": r"jobicy", "remoteok.com": r"remote ?ok", "remotive.com": r"remotive",
-          "himalayas.app": r"himalayas", "arbeitnow.com": r"arbeitnow"}
+          "himalayas.app": r"himalayas", "arbeitnow.com": r"arbeitnow", "devopshunt.com": r"dev ?ops ?hunt"}
 BOARD_NAMES = {"weworkremotely.com": "We Work Remotely", "jobicy.com": "Jobicy", "remoteok.com": "Remote OK", "remotive.com": "Remotive",
-               "himalayas.app": "Himalayas", "arbeitnow.com": "Arbeitnow"}
+               "himalayas.app": "Himalayas", "arbeitnow.com": "Arbeitnow", "devopshunt.com": "DevOps Hunt"}
 
 ELIGIBLE = re.compile(r"\b(eligib|authori[sz]ed|authori[sz]ation|allowed|entitled|right|permitted|permission)\w*\b.{0,40}\bwork\b", re.I)
 SPONSOR = re.compile(r"\b(require|need)\w*\b.{0,80}\b(sponsor|visa)", re.I)

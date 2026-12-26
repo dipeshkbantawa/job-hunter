@@ -29,6 +29,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - **Job searches** also covers local job sites (Bayt, Naukrigulf, GulfTalent, Dubizzle, Trade Me,
   Michael Page, JobKorea, Wanted, Kowork, Merojob, Kumarijob) and boards that list only jobs with a visa or relocation
   (VisaSponsor.jobs, Relocate.me).
+- Search reads the **DevOps Hunt** feeds for cloud and infrastructure jobs in Australia: title, company, place and date only,
+  because the site's terms forbid scraping its pages. **Job searches** links to its other pages, visa-sponsored jobs first.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
@@ -39,6 +41,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Search reads the whole ad on Lever company pages. It used to miss the requirements, so good matches scored too low.
 - The visa label no longer says a job offers a visa when the ad prefers people who don't need one, and it now recognises
   "open to visa sponsorship".
+- Self apply picks your city from a form's place search when only one match is in your country, such as "Kathmandu, Bagmati
+  Province, Nepal". A town with the same name abroad is still never chosen.
 - Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
 - Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
   only the newest page of all jobs, which almost never had a match.

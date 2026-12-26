@@ -57,7 +57,7 @@ search:
   max_age_days: 14
   # board_max_age_days: 7      # also age-limit company boards; `search --days 7` sets both for one run
   min_score: 30
-  sources: [remotive, jobicy, remoteok, arbeitnow, himalayas, weworkremotely, greenhouse, lever, ashby, smartrecruiters, careers, mycareersfuture]
+  sources: [remotive, jobicy, remoteok, arbeitnow, himalayas, weworkremotely, greenhouse, lever, ashby, smartrecruiters, careers, mycareersfuture, devopshunt]
   home_country: Nepal          # remote jobs open to people living here (Himalayas)
   singapore_min_pay: 6000     # S$ a month; drops MyCareersFuture ads that can't get an Employment Pass
   singapore_max_jobs: 40      # keep only the best matches from MyCareersFuture, which lists thousands
