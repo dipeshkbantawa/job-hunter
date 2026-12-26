@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from hunter import myanswers, selfapply
+from hunter.jd import Posting
 from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick
 from hunter.tracker import Tracker
 
@@ -59,6 +60,8 @@ const one=()=>{app.innerHTML='<h2>Easy Apply</h2><x-box kind=text label="First n
 const two=()=>{app.innerHTML='<h2>Preliminary questions</h2><x-box kind=check label="I confirm everything is true*"></x-box><button onclick="done()">Submit</button>';};
 const done=()=>fetch('/count',{method:'POST',body:'{}'}).then(()=>{history.pushState({},'','/success');app.innerHTML='All good';});one();
 </script>"""
+JOBS = """<h1>Jobs</h1><h2>Filter jobs</h2><label for=k>Keywords</label><input id=k type=search><label for=l>Location</label><select id=l><option value="">Choose</option>
+<option>Seoul</option></select><label><input type=checkbox>Remote</label><button>Search jobs</button>"""
 LOGIN = """<form><label>Email<input type=email name=email></label><label>Password<input type=password name=pw></label>
 <label><input type=checkbox name=rememberme>Remember me</label><button>Continue</button></form>"""
 PAY = """<form><label>Full name<input name=name></label><label>Email<input name=email></label><label>CV<input type=file name=cv></label>
@@ -232,7 +235,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
             def do_POST(self):
@@ -337,6 +340,21 @@ class Forms(unittest.TestCase):
     def test_picks_the_city_in_your_own_country(self):
         (self.root / "cv.yaml").write_text(CV.replace("Lalitpur", "Kathmandu"), encoding="utf-8")
         self.assertEqual(self.field(self.start("/one"), "Location")["value"], "Kathmandu, Bagmati Province, Nepal")
+
+    def test_a_job_search_page_is_not_a_form(self):
+        self.assertEqual(self.start("/jobs")["state"], "needs_form")
+        for _ in range(2):
+            s = self.do("read")
+            self.assertEqual((s["state"], s["fields"]), ("needs_form", []))
+            self.assertIn("isn't an application form", s["message"])
+
+    def test_a_closed_job_opens_no_window(self):
+        gone = Posting("", live="closed", reason="Greenhouse says the job no longer exists")
+        with mock.patch("hunter.selfapply.ask_job_system", return_value=gone):
+            s = self.start("/one")
+        self.assertEqual((s["state"], self.status()), ("closed", "discarded"))
+        self.assertIn("This job has closed", s["message"])
+        self.assertFalse(hasattr(self.applying.current, "ctx"))
 
     def test_waits_for_a_slow_city_search(self):
         type(self).mode = "slow"

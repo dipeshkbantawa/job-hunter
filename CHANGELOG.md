@@ -46,6 +46,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Self apply recognises forms that email you a code after Submit (Greenhouse does). It says the application isn't sent yet, leaves
   the code to you in the browser window, and marks the job applied when the site confirms. Before, it called the form refused.
 - Self apply waits for a slow city search while the form says "Loading", instead of leaving the city empty.
+- Self apply asks Greenhouse, Lever or Ashby whether the job is still open before opening a window. A closed job moves to Closed.
+- Self apply no longer treats a company's job search page as an application form, which left it going round in circles.
 - Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
 - Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
   only the newest page of all jobs, which almost never had a match.

@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import myanswers, profilekit, sources
+from .jd import _ats_api as ask_job_system
 from .browser import FIELD_RULES, _context, _profile_values, hand_only, letter_text, match_answer, parse_answers
 
 SCAN_JS = Path(__file__).with_name("formscan.js").read_text(encoding="utf-8")
@@ -206,8 +207,8 @@ class Stop(Exception):
 class Application:
     """One application form open in the browser. All public methods except `do` and `snapshot` run on the worker."""
 
-    def __init__(self, cfg, job: dict, kit: dict, on_sent, launch=None):
-        self.cfg, self.job, self.kit, self.on_sent = cfg, job, kit, on_sent
+    def __init__(self, cfg, job: dict, kit: dict, on_sent, launch=None, on_closed=None):
+        self.cfg, self.job, self.kit, self.on_sent, self.on_closed = cfg, job, kit, on_sent, on_closed
         self.launch = launch or _context
         self.code = secrets.token_hex(8)
         self.queue = queue.Queue()
@@ -251,6 +252,11 @@ class Application:
 
     def _run(self):
         try:
+            posting = ask_job_system(self.job["url"], self.job.get("board", ""))
+            if posting and posting.live == "closed":  # the link would open a list of other jobs
+                if self.on_closed:
+                    self.on_closed(posting.reason)
+                raise Stop(f"This job has closed ({posting.reason}), so there's no form to fill. Nothing was sent. It's now in the Closed tab.")
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 try:
@@ -348,6 +354,11 @@ class Application:
         self.fields = []
         self._set("needs_form", self._wall() or (self._listing_help() if is_listing(self.page.url) else "") or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
                   "Then click Read the form.", fields=[], buttons={}, url=self.page.url)
+
+    def _is_application(self) -> bool:
+        """False for a page with nothing to send and nowhere to put a CV, an email or a written answer, such as a job search."""
+        return bool(self.submit or self.next or any(f["kind"] in ("file", "textarea") or f.get("type") in ("email", "password") or
+                                                    "email" in (f["desc"] + f["label"]).lower() for f in self.fields))
 
     def _listing_help(self) -> str:
         return (f"{urlparse(self.page.url).hostname} only lists this job, and I couldn't find the employer's form by myself. Open the posting in your "
@@ -612,6 +623,10 @@ class Application:
         self._scan()
         if not self.fields and not self.submit:
             return self._show("needs_form", self._wall() or "No form found on this page yet. Open it in the browser window, then click Read the form.")
+        if not self.earlier and not self._is_application():
+            self.fields = []
+            return self._show("needs_form", "This page isn't an application form. It looks like a job search or a list of jobs, so the job may have closed. "
+                              "If you can still find it there, open it, click Apply, then click Read the form. If not, click Cancel application.")
         self._propose()
 
     def _do_fill(self, values=None, remember=None):
@@ -795,7 +810,8 @@ class SelfApply:
         kit = {"values": values, "answers": parse_answers(folder / "answers.md"), "letter": letter, "cv": cv, "cover": cover,
                "details": [[label, values[k]] for k, label in names if values.get(k)] + ([["Cover letter", letter]] if letter else [])
                + [["CV file", str(cv)]] + ([["Cover letter file", str(cover)]] if cover else [])}
-        job = {"id": row["id"], "title": row["title"], "company": row["company"], "url": row["url"], "rating": row["rating"]}
+        job = {"id": row["id"], "title": row["title"], "company": row["company"], "url": row["url"], "rating": row["rating"],
+               "board": row["company"] if row["source"] == "greenhouse" else ""}
         db = next(r[2] for r in tracker.db.execute("PRAGMA database_list") if r[1] == "main")
 
         def on_sent(rows) -> str:
@@ -809,7 +825,13 @@ class SelfApply:
                 return f"The tracker wasn't updated ({ex}): set the status to applied yourself."
             return ""
 
-        self.current = Application(self.cfg, job, kit, on_sent, self.launch)
+        def on_closed(reason):
+            from .tracker import Tracker
+            own = Tracker(Path(db))
+            own.set_live(job["id"], "closed", reason)
+            own.db.close()
+
+        self.current = Application(self.cfg, job, kit, on_sent, self.launch, on_closed)
         return self.current.snapshot()
 
     def get(self, code: str) -> Application:
