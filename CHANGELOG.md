@@ -50,6 +50,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - On Windows, only your account can open `data/browser-profile`, which holds the sign-ins Self apply remembers.
 
 ### Fixed
+- Self apply shows and records files on Greenhouse forms, which remove the upload box once they have the file. The final check
+  warned that your CV wasn't attached when it was.
 - `update-cv` could attach your CV on LinkedIn, Indeed and Glassdoor, although it left their other fields alone.
 - Dashboard: loads much faster with many jobs; keyword matches are remembered until your CV or the ad changes.
 - Search reads the whole ad on Lever company pages. It used to miss the requirements, so good matches scored too low.

@@ -256,6 +256,7 @@ class Application:
                      "notices": [], "choices": [], "page": 1, "url": job["url"]}
         self.fields, self.frames, self.earlier, self.attached, self.notes, self.searches = [], {}, [], {}, {}, {}
         self.sources, self.lists, self.boxes, self.sent_state = {}, {}, [], None
+        self.placed = {}  # file box -> (its label, file name)
         self.review, self.shot, self.clicked = None, b"", False
         self.next = self.submit = None
         self.text, self.alerts, self.notices = "", [], []
@@ -506,7 +507,12 @@ class Application:
                 {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error", "help")}
                 | {"english": myanswers.english(f), "options": [o["text"] for o in f.get("options") or []], "keep": myanswers.rememberable(f)} for f in self.fields],
                 buttons={"next": self.next["text"] if self.next else "", "submit": self.submit["text"] if self.submit else ""},
-                notices=self.notices, want_code=len(self.boxes), old_files=self._old_files(), captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
+                notices=self.notices, want_code=len(self.boxes), old_files=self._old_files(), taken=self._taken(), captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
+
+    def _taken(self) -> list:
+        """[(label, file)] for files the site has taken: Greenhouse removes the upload box and shows the file's name instead."""
+        boxes = {f["id"] for f in self.fields}
+        return [(label, name) for fid, (label, name) in self.placed.items() if fid not in boxes and name in self.text]
 
     def _old_files(self) -> list:
         return saved_files(self.text, [self.kit[k].name for k in ("cv", "cover") if self.kit[k]])
@@ -616,6 +622,7 @@ class Application:
                 if path:
                     self._loc(fid).set_input_files(str(path))
                     self.attached[fid] = path.name
+                    self.placed[fid] = (f["label"] or "File", path.name)
                     self.page.wait_for_timeout(1200)
                 elif not value:
                     self._loc(fid).set_input_files([])
@@ -682,7 +689,7 @@ class Application:
 
     def _answers(self) -> list:
         page = len(self.earlier) + 1
-        rows = []
+        rows = [{"page": page, "label": label, "value": name, "kind": "file", "required": False, "personal": False, "missing": False} for label, name in self._taken()]
         for f in self.fields:
             if f["care"] in ("secret", "payment"):
                 value = "(not read: check it in the browser window)"
@@ -738,7 +745,7 @@ class Application:
                                         "site": urlparse(self.page.url).netloc, "shot": bool(self.shot)})
 
     def _frozen(self):
-        return (self.page.url, self.submit and self.submit["text"], [(f["label"], f["value"]) for f in self.fields])
+        return (self.page.url, self.submit and self.submit["text"], [(f["label"], f["value"]) for f in self.fields] + self._taken())
 
     def _do_edit(self):
         self.review = None
@@ -769,7 +776,7 @@ class Application:
         self._outcome(self.before, 25)
 
     def _answered(self) -> list:
-        return [(f["label"], f["value"]) for f in self.fields if f["care"] != "secret"]
+        return [(f["label"], f["value"]) for f in self.fields if f["care"] != "secret"] + self._taken()
 
     def _do_code(self, text=""):
         """Type the emailed code the candidate pasted. If Submit was already clicked, that click is finished with the code."""

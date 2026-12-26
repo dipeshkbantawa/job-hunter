@@ -43,13 +43,14 @@ c.oninput=()=>{list.replaceChildren(...(c.value.toLowerCase().startsWith('lalit'
  d.onclick=()=>{document.querySelector('.slot').innerHTML='<span class=select__single-value></span>';document.querySelector('.select__single-value').textContent=t;c.value='';list.replaceChildren();};return d;}));};
 if(MODE==='slow'){const show=c.oninput;let wait;c.oninput=()=>{clearTimeout(wait);list.innerHTML='<div role=status>Loading...</div>';wait=setTimeout(show,5000);};}
 c.onkeydown=e=>{if(e.key==='Escape')list.replaceChildren();};
+if(MODE==='taken')document.getElementById('r').onchange=e=>{const g=e.target.closest('[role=group]'),name=e.target.files[0].name;g.innerHTML='<div>Resume/CV*</div><p></p><button type=button>Remove file</button>';g.querySelector('p').textContent=name;};
 if(MODE==='notice')document.getElementById('err').textContent='We use cookies';
 document.querySelectorAll('.yn button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.yn button').forEach(x=>x.className='');b.className='_active_x1';});
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const v=id=>document.getElementById(id);
  if(MODE==='code'&&!v('sc')){v('err').insertAdjacentHTML('beforebegin','<p>A verification code was sent to alex@example.com. To submit your application, enter the 8-character code to confirm you are a human.</p><label for=sc>Security code</label><input id=sc>');v('err').textContent='This field is required.';return;}
  if(MODE==='code'&&v('sc').value!=='12345678'){v('err').textContent='Incorrect code';return;}
  if(!v('ok').checked){v('err').textContent='Please accept the privacy notice';return;}
- fetch('/count',{method:'POST',body:JSON.stringify({name:v('n').value,city:document.querySelector('.slot').textContent,cv:v('r').files[0]?.name,visa:document.querySelector('._active_x1')?.textContent})})
+ fetch('/count',{method:'POST',body:JSON.stringify({name:v('n').value,city:document.querySelector('.slot').textContent,cv:v('r')?.files[0]?.name,visa:document.querySelector('._active_x1')?.textContent})})
  .then(()=>{if(MODE==='notice')return;document.body.innerHTML=MODE==='silent'?'<p>Hmm.</p>':'<h1>Application submitted!</h1>';});};
 </script>"""
 # Two pages built from web components, as SmartRecruiters does.
@@ -353,6 +354,16 @@ class Forms(unittest.TestCase):
         self.assertEqual(s["buttons"]["submit"], "Submit application")
         self.assertEqual(self.sent, [])
 
+    def test_a_cv_the_site_has_taken_is_shown_and_recorded(self):
+        type(self).mode = "taken"  # Greenhouse removes the upload box and shows the file's name
+        s = self.filled_one()
+        self.assertFalse([f for f in s["fields"] if f["kind"] == "file"])
+        self.assertEqual(([name for _, name in s["taken"]], s["old_files"]), (["Alex_CV.pdf"], []))
+        s = self.do("review")
+        self.assertIn("Alex_CV.pdf", [r["value"] for r in s["review"]["rows"]])
+        self.assertEqual(self.do("send", review=s["review"]["code"])["state"], "sent")
+        self.assertIn("Alex_CV.pdf", (self.folder / "submitted.md").read_text(encoding="utf-8"))
+
     def test_picks_the_city_in_your_own_country(self):
         (self.root / "cv.yaml").write_text(CV.replace("Lalitpur", "Kathmandu"), encoding="utf-8")
         self.assertEqual(self.field(self.start("/one"), "Location")["value"], "Kathmandu, Bagmati Province, Nepal")
@@ -541,6 +552,7 @@ class Forms(unittest.TestCase):
     def test_uses_and_remembers_saved_answers(self):
         myanswers.save(self.root, {"answers": {"gender": "Male", "heard": "Job board"}, "accept_privacy": True})
         s = self.start("/one")
+        self.assertEqual(s["state"], "ready", s["message"])
         value = lambda label: self.field(s, label)["value"]
         self.assertEqual((value("Gender"), value("How did you hear"), value("I agree")), ("Male", "Job board", "yes"))
         self.assertEqual((value("Referrer name"), value("Account password")), ("", ""))
