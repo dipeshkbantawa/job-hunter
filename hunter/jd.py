@@ -1,9 +1,10 @@
 """Fetch a job description from a URL and decide whether the posting is still live.
 
 Order: the ATS's public API (Greenhouse, Lever, Ashby) -> schema.org JobPosting JSON-LD that most
-boards embed (Bayt, Naukrigulf, Seek, JobStreet, company sites...) -> readable page text ->
-a headless browser for JavaScript-only pages. LinkedIn usually needs you to be logged in, so for
-LinkedIn the reliable path is pasting the JD text (`add <url> --text-file jd.txt`).
+boards embed (Bayt, Seek, JobStreet, company sites...) -> readable page text ->
+a headless browser for JavaScript-only pages. Sites whose terms ban
+automated tools (accounts.BANNED, such as LinkedIn and Naukrigulf) are never read: paste the ad's text instead
+(`add <url> --text-file jd.txt`).
 """
 import html
 import json
@@ -14,6 +15,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from .accounts import banned
 from .sources import HEADERS, TIMEOUT, lever_text, strip_html, to_date
 
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -124,6 +126,9 @@ def fetch(url: str, channel: str = "", gh_board: str = "") -> Posting:
     api = _ats_api(url, gh_board)
     if api:
         return api
+    site = banned(url)
+    if site:
+        return Posting(url, reason=f"{site}'s terms ban automated tools, so the ad isn't read; paste its title and text instead")
     page, status = "", 0
     try:
         r = requests.get(url, headers=BROWSER_UA, timeout=TIMEOUT, allow_redirects=True)
@@ -155,9 +160,7 @@ def fetch(url: str, channel: str = "", gh_board: str = "") -> Posting:
         host = urlparse(url).netloc.removeprefix("www.")
         return Posting(url, live="unknown", reason=f"{host} showed a bot check instead of the job ad; "
                                                      "paste the ad's title and text instead")
-    if "linkedin.com" in url and ("authwall" in page or "Sign in" in p.title) and len(p.text) < 800:
-        p.live, p.reason = "unknown", "LinkedIn needs a login; paste the JD with --text-file"
-    elif CLOSED.search(p.text[:3000]) and len(p.text) < 2500:
+    if CLOSED.search(p.text[:3000]) and len(p.text) < 2500:
         p.live, p.reason = "closed", f"page says: {CLOSED.search(p.text[:3000]).group(0)}"
     elif len(p.text) >= 400:
         p.live, p.reason = "live", "job description present"

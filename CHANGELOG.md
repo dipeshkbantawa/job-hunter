@@ -31,12 +31,26 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   (VisaSponsor.jobs, Relocate.me).
 - Search reads the **DevOps Hunt** feeds for cloud and infrastructure jobs in Australia: title, company, place and date only,
   because the site's terms forbid scraping its pages. **Job searches** links to its other pages, visa-sponsored jobs first.
+- Dashboard: **your account** on each career site: the email you use, how you sign in and when you last updated your CV
+  there, with a warning when that CV is older than your master CV. Passwords are never stored. Kept in
+  `data/accounts.yaml`, which git ignores.
+- Dashboard: **Apply by hand** for jobs on sites where Self apply doesn't run, and for pasted ads. It has your details,
+  answers and files ready to copy, and **I sent it** marks the job applied.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have
   built the letter.
 
+### Changed
+- Naukrigulf joins LinkedIn, Indeed and Glassdoor: their terms ban automated tools, so Job Hunter no longer reads or opens
+  them itself. Paste the ad's text instead. Self apply, `apply` and `update-cv` also leave Bayt, GulfTalent, Seek,
+  JobStreet, Jobsdb, Kumarijob, Wellfound, Wanted, JobKorea and Kowork to your own browser, until their rules are checked.
+
+### Security
+- On Windows, only your account can open `data/browser-profile`, which holds the sign-ins Self apply remembers.
+
 ### Fixed
+- `update-cv` could attach your CV on LinkedIn, Indeed and Glassdoor, although it left their other fields alone.
 - Dashboard: loads much faster with many jobs; keyword matches are remembered until your CV or the ad changes.
 - Search reads the whole ad on Lever company pages. It used to miss the requirements, so good matches scored too low.
 - The visa label no longer says a job offers a visa when the ad prefers people who don't need one, and it now recognises

@@ -161,7 +161,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
     <div class="gaphead"><div><b>Career sites</b> <span class="muted">· employers you follow and the job sites where you keep a profile</span></div>
       <div class="row" style="margin:0"><button id="searchesbtn" title="Ready-made searches on LinkedIn, Seek and local job sites for your roles and countries">Job searches</button><button id="regionsbtn">Regions</button><button id="addsite" class="primary">Add site</button></div></div>
     <div class="tablebox"><table class="gaps">
-      <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th>New-job checks</th><th></th><th></th></tr></thead>
+      <thead><tr><th>Site</th><th>Type</th><th class="hide-sm">Region</th><th class="num">Jobs tracked</th><th class="hide-sm">New-job checks</th><th>Your account</th><th title="Whether Self apply may fill forms there">Applying</th><th></th><th></th></tr></thead>
       <tbody id="siterows"></tbody>
     </table><div class="empty" id="siteempty" hidden>No sites match.</div></div>
   </div>
@@ -413,7 +413,7 @@ async function openMyAnswers() {
 // Self apply: the server fills the form in a visible browser window; every answer is checked here before one click on Send.
 let applyNow = null, applyTimer = null, applySeen = "", applyDirty = {}, applyKeep = new Set();
 const APPLY_BUSY = ["opening", "busy", "sending"];
-const canSelfApply = j => ["new", "saved", "evaluated"].includes(j.status) && /^https?:/.test(j.url);
+const canApply = j => ["new", "saved", "evaluated"].includes(j.status);
 async function startApply(j, btn) {
   if (btn) { btn.disabled = true; btn.textContent = "Opening…"; }
   const [r, out] = await postJSON("/api/apply-start", {id: j.id});
@@ -635,7 +635,7 @@ function nextStep(j) {
   if (j.due) return "Follow-up due: " + j.due + ". Draft it with /job-hunter followup, send it yourself, then run hunter followups --done " + j.id.slice(0, 8) + ".";
   if (j.status === "new" || j.status === "saved") return "Evaluate it: /job-hunter evaluate " + j.id.slice(0, 8);
   if (j.status === "evaluated") return (j.rating ?? 0) >= 4
-    ? "Rated 4.0+: tailor the CV and cover letter (/job-hunter tailor " + j.id.slice(0, 8) + "), then use Self apply."
+    ? "Rated 4.0+: tailor the CV and cover letter (/job-hunter tailor " + j.id.slice(0, 8) + "), then use " + (j.by_hand ? "Apply by hand." : "Self apply.")
     : "Rated below 4.0: the advice is to skip. You can still apply if you choose.";
   if (j.status === "interview") return "Prepare: /job-hunter interview " + j.id.slice(0, 8);
   if (j.status === "applied") return "Waiting for a reply. A follow-up comes due 7 days after applying.";
@@ -762,10 +762,71 @@ function renderSites() {
       el("td", {}, s.kind),
       el("td", {class: "hide-sm"}, s.region || "–"),
       el("td", {class: "num"}, s.kind === "Employer" ? tracked : "–"),
-      el("td", {}, checks),
+      el("td", {class: "hide-sm"}, checks),
+      accountCell(s),
+      el("td", {title: s.by_hand}, s.by_hand ? el("span", {class: "chip warn"}, "By hand") : s.kind === "Employer" ? el("span", {class: "chip good"}, "Self apply") : "–"),
       el("td", {}, el("a", {href: s.url, target: "_blank", rel: "noopener"}, "Open")),
       el("td", {}, el("button", {title: "Remove " + s.name + " from your list", onclick: () => removeSite(s)}, "Remove")));
   }));
+}
+// Which sites the candidate has an account on, and whether the CV saved there is older than the master CV. Never a password.
+const oldCv = a => !!a.has && !!D.cv_date && (!a.cv_updated || a.cv_updated < D.cv_date);
+function accountCell(s) {
+  const a = s.account;
+  return el("td", {},
+    a.has ? [el("div", {}, a.email || "Yes", a.sign_in ? el("span", {class: "muted"}, " · " + a.sign_in) : null),
+      el("div", {}, el("span", {class: "chip " + (oldCv(a) ? "warn" : "good"), title: "Your master CV is from " + D.cv_date}, a.cv_updated ? "CV from " + a.cv_updated : "CV date not set"))] : null,
+    el("button", {onclick: () => openAccount(s)}, a.has ? "Edit" : "Add account"));
+}
+function openAccount(s) {
+  const dlg = $("skilldlg"), a = s.account, today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const email = el("input", {type: "text", maxlength: "80", autocomplete: "off", placeholder: "name@example.com"});
+  const how = el("select", {}, new Option("Not set", ""), ...D.sign_in.map(x => new Option(x, x)));
+  const day = el("input", {type: "date", max: today, "aria-label": "Date you last updated your CV there"});
+  email.value = a.email || ""; how.value = a.sign_in || ""; day.value = a.cv_updated || "";
+  const send = async (body, done) => {
+    const [r, out] = await postJSON("/api/account", {url: s.url, ...body});
+    if (!r.ok) return toast(out.error || "Could not save: " + r.status, 7000);
+    dlg.close(); await load(); toast(done);
+  };
+  dlg.className = "";
+  dlg.replaceChildren(...[el("h3", {}, "Your account: " + s.name),
+    el("p", {class: "muted", style: "font-size:13px"}, "Keep the password in your password manager, not here."),
+    el("label", {}, "Email or phone you sign in with", email), el("label", {}, "How you sign in", how),
+    el("label", {}, "CV last updated there", el("div", {class: "row", style: "margin:4px 0 0"}, day, el("button", {type: "button", onclick: () => { day.value = today; }}, "Today"))),
+    s.by_hand ? el("div", {class: "muted", style: "font-size:12.5px"}, s.by_hand + " Update your CV there in your own browser.") : null,
+    el("div", {class: "actions"}, a.has ? el("button", {title: "Only removes this note. Your account on the site stays.", onclick: () => send({has: false}, "Removed your account note for " + s.name)}, "Remove") : null,
+      el("span", {class: "sp"}), el("button", {onclick: () => dlg.close()}, "Cancel"),
+      el("button", {class: "primary", onclick: () => send({has: true, email: email.value, sign_in: how.value, cv_updated: day.value}, "Saved your account for " + s.name)}, "Save"))].filter(Boolean));
+  dlg.showModal(); email.focus();
+}
+// Sites that ban automated tools: the candidate applies in their own browser, with everything ready to copy.
+async function openByHand(j) {
+  const r = await fetch("/api/by-hand?id=" + encodeURIComponent(j.id), {cache: "no-store"}), k = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(k.error || "Could not open it: " + r.status, 7000);
+  const dlg = $("skilldlg"), web = /^https?:/.test(j.url), a = k.account;
+  const copy = ([name, v]) => el("div", {class: "row"}, el("button", {onclick: () => copyText(v, "Copied")}, "Copy"), el("b", {}, name),
+    el("span", {class: "muted"}, v.length > 90 ? v.slice(0, 90) + "…" : v));
+  const part = (title, rows, open) => rows.length ? el("details", open ? {open: ""} : {}, el("summary", {}, title), ...rows.map(copy)) : null;
+  dlg.className = "wide";
+  dlg.replaceChildren(...[el("h3", {}, "Apply by hand · " + j.company + " · " + j.title),
+    el("div", {class: "next"}, k.why + " Fill this one in yourself: everything you need is here."),
+    j.rating != null && j.rating < 4 ? el("div", {class: "warnbox"}, "You rated this job " + j.rating.toFixed(1) + ". Below 4.0 the advice is to skip it, unless you have a specific reason.") : null,
+    a.has ? el("div", {class: "row"}, el("span", {}, "Your account there: ", el("b", {}, a.email || "email not saved"), a.sign_in ? " · " + a.sign_in : "")) : null,
+    el("div", {class: "row"}, web ? el("a", {href: j.url, target: "_blank", rel: "noopener noreferrer"}, "Open the job in your browser ↗") : el("span", {class: "muted"}, "Find the job again on the site where you saw it.")),
+    el("h4", {}, "Files to send"),
+    ...k.files.map(f => el("div", {class: "row"}, el("button", {title: "Paste it into File name in the site's upload window", onclick: () => copyText(f.path, "Path copied. Paste it into File name in the upload window.")}, "Copy path"),
+      el("b", {}, f.label), f.kind ? el("a", {href: "/api/file?kind=" + f.kind + "&id=" + encodeURIComponent(j.id), target: "_blank"}, f.name) : el("span", {class: "muted"}, f.name))),
+    el("div", {class: "warnbox"}, "Check which CV the site sends. One-click apply often uses the CV saved in your profile there, so upload this one first."),
+    part("Your details", k.details, true), part("Answers for this job", k.answers, true), part("My answers", k.standard, false),
+    el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Close"), el("span", {class: "sp"}),
+      el("button", {class: "primary", title: "Use this only after the site says your application was sent", onclick: async () => {
+        if (!confirm("Mark " + j.title + " at " + j.company + " as applied?")) return;
+        const [r2, out] = await postJSON("/api/status", {id: j.id, status: "applied", note: "Sent by hand by the candidate, with " + k.files.map(f => f.name).join(" and ")});
+        if (!r2.ok) return toast(out.error || "Could not save: " + r2.status, 6000);
+        dlg.close(); await load(); toast(j.company + " → applied");
+      }}, "I sent it"))].filter(Boolean));
+  dlg.showModal();
 }
 async function postJSON(path, body) {
   const send = () => fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body)});
@@ -970,7 +1031,8 @@ function renderDetail() {
       fileLink("cv", "CV PDF"),
       el("button", {title: j.tailored ? "Open the tailored CV for this job in Overleaf" : "No tailored CV yet: opens your master CV",
         onclick: () => openOverleaf(j.id)}, j.tailored ? "Tailored CV in Overleaf" : "CV in Overleaf")),
-    canSelfApply(j) ? el("div", {class: "row"}, el("button", {class: "primary", title: "Fill this job's form in a browser window, check every answer here, then send it yourself. No Claude needed.",
+    canApply(j) ? el("div", {class: "row"}, j.by_hand ? el("button", {class: "primary", title: j.by_hand + " Your details, answers and files, ready to copy.", onclick: () => openByHand(j)}, "Apply by hand")
+      : el("button", {class: "primary", title: "Fill this job's form in a browser window, check every answer here, then send it yourself. No Claude needed.",
       onclick: e => startApply(j, e.currentTarget)}, "Self apply"), el("span", {class: "muted"}, "Uses " + (j.docs.includes("cv") ? "the tailored CV" : "your master CV") + (j.cover ? " and the cover letter" : ""))) : null,
     el("div", {class: "row"},
       el("button", {title: "Reorder your master CV so the bullets and skills this ad asks for come first. Nothing is reworded or added.",

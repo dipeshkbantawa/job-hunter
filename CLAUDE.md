@@ -14,6 +14,7 @@ agent) do the judgment work through the modes in `modes/`, routed by the `/job-h
 | `applications/<id>-<slug>/` | Per-job folder: `jd.md`, `report.md`, `cv.yaml` + PDF, `cover.yaml` + PDF, `answers.md`, `outreach.md` | `hunter` + you |
 | `data/jobs.db` | Tracker (SQLite). Change it only through `python -m hunter` commands | `hunter` |
 | `data/apply-answers.yaml` | Standard answers for forms, including personal ones, used by Self apply | Candidate, in the dashboard (My answers) |
+| `data/accounts.yaml` | Which job sites the candidate has an account on; never passwords | Candidate, in the dashboard (Career sites) |
 | `data/pipeline.md` | Inbox of URLs the candidate found | Candidate |
 
 ## Hard rules

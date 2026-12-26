@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from .accounts import banned
 from .links import region as region_info
 
 TITLE_MATCH = (r"network|infrastructure|system|security|cyber|support|\bIT\b|cloud|technical|technician|\bnoc\b|\bsoc\b"
@@ -95,6 +96,8 @@ def add(root: Path, name: str, url: str, kind: str, region: str = "", alerts: bo
         raise ValueError("The address must start with https://")
     if kind not in ("Employer", "Job site"):
         raise ValueError("Choose Employer or Job site.")
+    if kind == "Employer" and banned(url):
+        raise ValueError(f"{banned(url)}'s terms ban automated tools, so it can't be checked for new jobs. Add it as a Job site instead.")
     data = load(root)
     if any(s["url"] == url for s in data["added"]):
         raise ValueError("That site is already in your list.")

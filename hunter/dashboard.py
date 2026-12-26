@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, atscheck, coverletter, cvbuild, myanswers, selfapply
+from . import __version__, accounts, atscheck, coverletter, cvbuild, myanswers, selfapply
 from .cvtex import render_tex
 from .links import job_searches, region
 from .matcher import korean_required
@@ -99,6 +99,7 @@ def _data(cfg, tracker):
         j = {k: r[k] for k in r.keys() if k != "description"}
         paths = _paths(root, r)
         j["docs"] = [k for k, p in paths.items() if p]
+        j["by_hand"] = _why_by_hand(r["url"])
         j["due"] = due.get(r["id"], "")
         j["korean"] = korean_required(r["description"])
         folder = _folder(root, r)
@@ -114,7 +115,9 @@ def _data(cfg, tracker):
     regions = [region(n)["label"] for n in (cfg["search"].get("regions") or ["Remote"])]
     return {"version": __version__, "jobs": jobs, "funnel": f, "statuses": STATUSES, "active": ACTIVE, "regions": regions,
             "master_ats": _ats_check(master)[0] if master else None,
-            "sites": _career_sites(cfg), "searches": job_searches(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
+            "sites": _career_sites(cfg), "sign_in": accounts.SIGN_IN,
+            "cv_date": datetime.fromtimestamp(master.stat().st_mtime).date().isoformat() if master else "",
+             "searches": job_searches(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
             "cv_name": _load_master(root).get("name", ""), "profile_gaps": _profile_gaps(root)}
 
 
@@ -137,7 +140,32 @@ def _career_sites(cfg) -> list:
                               "searched": False, "alerts": True})
     sites += [{"name": s["name"], "url": s["url"], "kind": "Job site", "region": "", "searched": False, "alerts": False}
               for s in cfg.get("career_sites") or []]
-    return sites
+    mine = accounts.load(cfg["_root"])
+    return [{**s, "account": mine.get(s["url"]) or {}, "by_hand": accounts.by_hand(s["url"])} for s in sites]
+
+
+def _why_by_hand(url: str) -> str:
+    return accounts.by_hand(url) if re.match(r"https?://", url or "") else "This ad was pasted in without a link."
+
+
+def by_hand(cfg, row) -> dict:
+    """Everything the candidate needs to fill a form in their own browser, on a site where Self apply doesn't run."""
+    root = cfg["_root"]
+    paths = _paths(root, row)
+    cv = paths["cv"] or _inside(root, (cfg.get("profile") or {}).get("resume"))
+    if not cv:
+        raise ValueError("No CV found. Build one with Quick-tailor CV, or set profile.resume in config.yaml.")
+    kit = selfapply.prepare(cfg, _folder(root, row) or root / "applications", cv, paths["cover"])
+    mine = myanswers.screen(root)
+    standard = [[t["label"], mine["answers"][t["key"]]] for t in mine["topics"] if mine["answers"].get(t["key"])]
+    if mine["work_countries"]:
+        standard.insert(0, ["Countries where you may work without a visa", ", ".join(mine["work_countries"])])
+    files = [{"label": "Tailored CV" if paths["cv"] else "Master CV", "name": cv.name, "path": str(cv), "kind": "cv" if paths["cv"] else ""}]
+    if paths["cover"]:
+        files.append({"label": "Cover letter", "name": paths["cover"].name, "path": str(paths["cover"]), "kind": "cover"})
+    return {"why": _why_by_hand(row["url"]), "account": accounts.for_job(root, _career_sites(cfg), row["url"]), "files": files,
+            "details": [d for d in kit["details"] if d[0] not in ("CV file", "Cover letter file")],
+            "answers": [[q, a] for q, a in kit["answers"].items()], "standard": standard}
 
 
 def add_job(cfg, tracker, body: dict) -> dict:
@@ -158,6 +186,9 @@ def add_job(cfg, tracker, body: dict) -> dict:
         p = Posting(url, title, company, location, text, live="unknown", reason="pasted job ad")
     else:
         p = fetch(url, channel(cfg))
+        if accounts.banned(url) and not text:
+            raise ValueError(f"{accounts.banned(url)}'s terms ban automated tools, so Job Hunter doesn't read its ads. Use the "
+                             "Paste job description tab with the ad's title and text (you can keep the link).")
         if "bot check" in p.reason and not text:
             raise ValueError(f"{p.reason[:1].upper()}{p.reason[1:]}. Open the link in your browser, then use the "
                              "Paste job description tab with the ad's title and text (you can keep the link).")
@@ -335,6 +366,12 @@ def make_handler(cfg, tracker, token):
                 if not now or not now.shot or (q.get("code") or [""])[0] != now.code:
                     return self._send(404, {"error": "not found"})
                 return self._send(200, now.shot, "image/jpeg")
+            if url.path == "/api/by-hand":
+                row = self._row(q)
+                try:
+                    return self._send(200, by_hand(cfg, row)) if row else self._send(404, {"error": "unknown job"})
+                except ValueError as ex:
+                    return self._send(400, {"error": str(ex)})
             if url.path == "/api/cover":
                 row = self._row(q)
                 return self._send(200, cover_get(cfg, row)) if row else self._send(404, {"error": "not found"})
@@ -346,7 +383,7 @@ def make_handler(cfg, tracker, token):
             path = urlparse(self.path).path
             if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
                             "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft",
-                            "/api/apply-start", "/api/apply-do", "/api/my-answers"):
+                            "/api/apply-start", "/api/apply-do", "/api/my-answers", "/api/account"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -391,6 +428,11 @@ def make_handler(cfg, tracker, token):
                          "remember": body.get("remember") if isinstance(body.get("remember"), list) else []} if action in ("fill", "next", "review") else {}
                     now.do(action, **args)
                     return self._send(200, now.snapshot())
+                if path == "/api/account":
+                    url = str(body.get("url") or "")
+                    if url not in {s["url"] for s in _career_sites(cfg)}:
+                        raise ValueError("That site isn't in your list any more.")
+                    return self._send(200, accounts.save(root, url, body))
                 if path == "/api/my-answers":
                     myanswers.save(root, body)
                     return self._send(200, myanswers.screen(root))

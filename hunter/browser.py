@@ -6,13 +6,13 @@
 - Fills long questions ("Why this company?") from the job's answers.md, drafted and reviewed beforehand.
 - Lists what it left empty, so you can answer it before submitting.
 - NEVER clicks Submit/Apply and never touches CAPTCHAs: you review and submit yourself.
-- Does not autofill on LinkedIn, Indeed or Glassdoor, whose terms forbid automation: those you do by hand.
+- Stays off sites whose terms ban automated tools or haven't been checked (accounts.py): those open in your own browser.
 """
 import re
+import webbrowser
 from pathlib import Path
-from urllib.parse import urlparse
 
-from . import profilekit
+from . import accounts, profilekit
 
 FIELD_RULES = [  # first match wins, so specific rules come before generic ones
     ("first_name", r"first.?name|given.?name|\bfname\b"),
@@ -47,13 +47,12 @@ LABEL_JS = """el => {
   return clean(el.getAttribute('aria-label') || (prev && prev.innerText) || el.placeholder || el.name);
 }"""
 
-HAND_ONLY_SITES = re.compile(r"(^|\.)(linkedin|indeed|glassdoor)\.", re.I)
 WORD = re.compile(r"[a-z0-9]{3,}")
 MIN_QUESTION_MATCH = 0.7   # share of a question's words that must appear in the field's label
 
 
 def hand_only(url: str) -> bool:
-    return bool(HAND_ONLY_SITES.search(urlparse(url).netloc))
+    return bool(accounts.by_hand(url))
 
 
 def parse_answers(path: Path) -> dict:
@@ -267,6 +266,8 @@ def _context(p, cfg):
     opts = cfg.get("browser") or {}
     profile_dir = cfg["_root"] / "data" / "browser-profile"
     profile_dir.mkdir(parents=True, exist_ok=True)
+    if not accounts.lock(profile_dir):
+        print("Couldn't limit data/browser-profile, which holds your sign-ins, to your Windows account.")
     kwargs = {"headless": False, "no_viewport": True, "args": ["--start-maximized"]}
     if opts.get("channel"):          # "chrome" or "msedge" = use your installed browser
         kwargs["channel"] = opts["channel"]
@@ -288,10 +289,15 @@ def apply_queue(cfg, rows, tracker, resume: Path, cover: Path = None, job_dir=No
                 print(f"\nDaily limit reached ({daily_limit} applications). Stopping here.")
                 break
             print(f"\n[{i}/{len(rows)}] {row['title']} @ {row['company']}  (score {row['score']})\n    {row['url']}")
-            try:
-                page.goto(row["url"], wait_until="domcontentloaded", timeout=60000)
-            except Exception as e:
-                print(f"    ! could not open: {e}")
+            own_browser = accounts.by_hand(row["url"])
+            if own_browser:
+                webbrowser.open(row["url"])
+                print(f"    {own_browser} It's open in your own browser: apply there by hand.")
+            else:
+                try:
+                    page.goto(row["url"], wait_until="domcontentloaded", timeout=60000)
+                except Exception as e:
+                    print(f"    ! could not open: {e}")
             # a CV / cover letter tailored for this job wins over the default files
             keys = row.keys()
             job_cv = Path(row["cv_pdf"]) if "cv_pdf" in keys and row["cv_pdf"] else None
@@ -308,8 +314,9 @@ def apply_queue(cfg, rows, tracker, resume: Path, cover: Path = None, job_dir=No
                 choice = input("    [Enter]=autofill  a=mark applied  s=skip  l=later  q=quit > ").strip().lower()
                 if choice == "":
                     current = _active_page(ctx)
-                    if hand_only(current.url):
-                        print("    LinkedIn, Indeed and Glassdoor don't allow automation: fill this one by hand.")
+                    why = own_browser or accounts.by_hand(current.url)
+                    if why:
+                        print(f"    {why} Fill this one by hand, then press a.")
                         continue
                     if folder:  # edits made while the browser is open count
                         answers = parse_answers(folder / "answers.md")
@@ -360,10 +367,20 @@ def update_cv_sites(cfg, resume: Path, site: str = ""):
         for i, e in enumerate(entries, 1):
             print(f"     {i:>2}. {e['kind']}: {e['label'][:70]}")
     with sync_playwright() as p:
-        ctx = _context(p, cfg)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        ctx = page = None
         for site in sites:
             print(f"\n== {site['name']}: {site['url']}")
+            why = accounts.by_hand(site["url"])
+            if why:
+                webbrowser.open(site["url"])
+                print(f"   {why} It's open in your own browser: upload {resume} there and save it.\n"
+                      "   For the other fields, copy from `hunter profile-kit`.")
+                if input("   [Enter]=next site  q=quit > ").strip().lower() == "q":
+                    break
+                continue
+            if ctx is None:
+                ctx = _context(p, cfg)
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
                 page.goto(site["url"], wait_until="domcontentloaded", timeout=60000)
             except Exception as e:
@@ -371,13 +388,14 @@ def update_cv_sites(cfg, resume: Path, site: str = ""):
             print("   Log in if asked (first time only), then open the section you want to update.")
             while True:
                 choice = input("   [Enter]=attach CV  b=basic details  l=list sections  1,2..=fill that section  n=next site  q=quit > ").strip().lower()
+                why = accounts.by_hand(_active_page(ctx).url)
                 if choice == "l":
                     show_entries()
+                elif why and choice not in ("n", "q"):
+                    print(f"   {why} Do this page by hand in your own browser; `hunter profile-kit` has everything to copy.")
                 elif choice == "b" or choice.isdigit():
                     current = _active_page(ctx)
-                    if hand_only(current.url):
-                        print("   LinkedIn, Indeed and Glassdoor don't allow automation: copy from `hunter profile-kit` instead.")
-                    elif choice == "b":
+                    if choice == "b":
                         print(f"   filled {autofill(current, details)} field(s). Check them and click the site's Save button yourself.")
                     elif not 1 <= int(choice) <= len(entries):
                         print("   No section with that number; press l to list them.")
@@ -407,4 +425,5 @@ def update_cv_sites(cfg, resume: Path, site: str = ""):
                 elif choice == "q":
                     ctx.close()
                     return
-        ctx.close()
+        if ctx:
+            ctx.close()

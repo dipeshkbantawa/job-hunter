@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import myanswers, profilekit, sources
+from . import accounts, myanswers, profilekit, sources
 from .jd import _ats_api as ask_job_system
 from .browser import FIELD_RULES, _context, _profile_values, hand_only, letter_text, match_answer, parse_answers
 
@@ -371,7 +371,7 @@ class Application:
         if not re.match(r"https?://[^/\s]+\.[^/\s]+", url):
             raise Stop("That isn't a web address. Copy the whole address of the form, starting with https://.")
         if hand_only(url):
-            raise Stop("LinkedIn, Indeed and Glassdoor don't allow automation. Apply there by hand, using Copy details.")
+            raise Stop(f"{accounts.by_hand(url)} Apply there in your normal browser, using Copy details.")
         self._go(url)
 
     def _go(self, url):
@@ -426,7 +426,7 @@ class Application:
 
     def _guard_site(self):
         if hand_only(self.page.url):
-            raise Stop("This form is on LinkedIn, Indeed or Glassdoor, which don't allow automation. Apply there by hand, using Copy details.")
+            raise Stop(f"{accounts.by_hand(self.page.url)} Apply there in your normal browser, using Copy details.")
 
     def _wall(self) -> str:
         """A message if the site is asking for proof of a human, else ''."""
@@ -861,6 +861,19 @@ def record(folder: Path, job: dict, rows: list) -> Path:
     return path
 
 
+def prepare(cfg, folder: Path, cv: Path, cover: Path) -> dict:
+    """What a form can be filled with: contact details, this job's drafted answers, its letter and files."""
+    root = cfg["_root"]
+    values = _profile_values(profilekit.basics(cfg))
+    letter = letter_text(folder, root / "cv.yaml") if cover else ""  # only a letter that was built, so reviewed
+    names = [("full_name", "Full name"), ("email", "Email"), ("phone", "Phone"), ("location", "Location"), ("linkedin", "LinkedIn"), ("github", "GitHub"),
+             ("current_company", "Current company"), ("current_title", "Current job title"), ("years_experience", "Years of experience"),
+             ("notice_period", "Notice period")]
+    return {"values": values, "answers": parse_answers(folder / "answers.md"), "letter": letter, "cv": cv, "cover": cover,
+           "details": [[label, values[k]] for k, label in names if values.get(k)] + ([["Cover letter", letter]] if letter else [])
+           + [["CV file", str(cv)]] + ([["Cover letter file", str(cover)]] if cover else [])}
+
+
 class SelfApply:
     """The dashboard's door to Self apply: at most one application open at a time."""
 
@@ -881,21 +894,13 @@ class SelfApply:
         if not re.match(r"https?://", row["url"] or ""):
             raise ValueError("This job was pasted in without a link, so there's no form to open.")
         if hand_only(row["url"]):
-            raise ValueError("LinkedIn, Indeed and Glassdoor don't allow automation. Open the posting and apply there by hand.")
+            raise ValueError(f"{accounts.by_hand(row['url'])} Use Apply by hand instead.")
         limit = (self.cfg.get("apply") or {}).get("daily_limit", 50)
         if limit and tracker.applied_today() >= limit:
             raise ValueError(f"You reached today's limit of {limit} applications (apply.daily_limit in config.yaml).")
         if not cv:
             raise ValueError("No CV found. Build one with Quick-tailor CV, or set profile.resume in config.yaml.")
-        root = self.cfg["_root"]
-        values = _profile_values(profilekit.basics(self.cfg))
-        letter = letter_text(folder, root / "cv.yaml") if cover else ""  # only a letter that was built, so reviewed
-        names = [("full_name", "Full name"), ("email", "Email"), ("phone", "Phone"), ("location", "Location"), ("linkedin", "LinkedIn"), ("github", "GitHub"),
-                 ("current_company", "Current company"), ("current_title", "Current job title"), ("years_experience", "Years of experience"),
-                 ("notice_period", "Notice period")]
-        kit = {"values": values, "answers": parse_answers(folder / "answers.md"), "letter": letter, "cv": cv, "cover": cover,
-               "details": [[label, values[k]] for k, label in names if values.get(k)] + ([["Cover letter", letter]] if letter else [])
-               + [["CV file", str(cv)]] + ([["Cover letter file", str(cover)]] if cover else [])}
+        kit = prepare(self.cfg, folder, cv, cover)
         job = {"id": row["id"], "title": row["title"], "company": row["company"], "url": row["url"], "rating": row["rating"],
                "board": row["company"] if row["source"] == "greenhouse" else ""}
         db = next(r[2] for r in tracker.db.execute("PRAGMA database_list") if r[1] == "main")

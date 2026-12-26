@@ -22,5 +22,6 @@ headings. Don't press its Send button or call `/api/apply-do` for them, unless e
    check their email. A second click can send a duplicate.
 7. **Confirm** the page shows success, then `hunter mark <id> applied`. If it doesn't, say so and leave the status alone.
 
-Never submit on LinkedIn, Indeed or Glassdoor (their terms forbid automation), on any site that bans it, or when the
+Never submit on, or open with browser tools, a site listed in `hunter/accounts.py` (LinkedIn, Indeed, Glassdoor, Naukrigulf, Seek, Bayt...:
+their terms ban automation or haven't been checked; the candidate uses **Apply by hand** in the dashboard), on any site that bans it, or when the
 form asks for a payment.
