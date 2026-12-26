@@ -43,6 +43,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   "open to visa sponsorship".
 - Self apply picks your city from a form's place search when only one match is in your country, such as "Kathmandu, Bagmati
   Province, Nepal". A town with the same name abroad is still never chosen.
+- Self apply recognises forms that email you a code after Submit (Greenhouse does). It says the application isn't sent yet, leaves
+  the code to you in the browser window, and marks the job applied when the site confirms. Before, it called the form refused.
+- Self apply waits for a slow city search while the form says "Loading", instead of leaving the city empty.
 - Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
 - Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
   only the newest page of all jobs, which almost never had a match.

@@ -28,13 +28,16 @@ OPTIONS_JS = """() => { const out = []; (function walk(r) { for (const e of r.qu
     out.push({id: e.getAttribute('data-jh'), text: e.innerText.replace(/\\s+/g, ' ').trim()}); }
   if (e.shadowRoot) walk(e.shadowRoot); } })(document); return out.slice(0, 400); }"""
 
+LOADING_JS = """() => [...document.querySelectorAll('[class*=menu], [class*=loading], [role=listbox], [role=status]')]
+  .some(e => e.getClientRects().length && /^\\s*(loading|searching)/i.test(e.innerText))"""
+
 CAPTCHA = re.compile(r"recaptcha|hcaptcha|captcha-delivery|challenges\.cloudflare|arkoselabs", re.I)
 SKIP_FRAMES = re.compile(CAPTCHA.pattern + r"|linkedin\.com|doubleclick|googletagmanager|facebook\.com", re.I)
 # Only answered from what the candidate saved in My answers, and not written to submitted.md.
 PERSONAL = re.compile(r"gender|pronoun|\brace\b|racial|ethnic|hispanic|latin[oex]?\b|disabilit|veteran|\bsexual|orientation|lgbt|"
                       r"transgender|religio|marital|date of birth|birth ?date|\bdob\b|\bage\b|health|medical|pregnan|distinguished service", re.I)
 # Typed by the candidate in the browser window only, never through the dashboard.
-SECRET = re.compile(r"password|passcode|verification code|one.?time code|passport (no|num)|social security|\bssn\b|"
+SECRET = re.compile(r"password|passcode|(verification|security) code|one.?time code|passport (no|num)|social security|\bssn\b|"
                     r"national id|citizenship (no|num)|tax (id|file)|\biban\b|bank account|account number|routing", re.I)
 PAYMENT = re.compile(r"card number|\bcvv\b|\bcvc\b|expiry date|card holder", re.I)
 NOT_ME = re.compile(r"refer|relative|relationship|spouse|\bfather|\bmother|\bparent|guardian|emergency|manager|supervisor|recruiter|preferred|pronounce|how did you|sponsor|agency", re.I)
@@ -50,6 +53,10 @@ SUCCESS = re.compile(r"application (has been |was |is )?(successfully )?(submitt
 SUCCESS_URL = re.compile(r"/(success|thanks?|thank[-_]you|confirmation|submitted|application[-_]complete)\b", re.I)
 WALL = re.compile(r"just a moment|verify (you are|you're) human|are you a robot|access denied|unusual traffic", re.I)
 WAITING = re.compile(r"submitting|sending|uploading|processing|please wait|loading", re.I)
+# Some sites, Greenhouse among them, email a code after Submit is clicked and send the form only once it is typed in.
+EMAIL_CODE = re.compile(r"(verification|security|confirmation|one.?time) code (was|has been|is being|is) (sent|emailed)|"
+                        r"(sent|emailed) (you )?an? (\d.(digit|character) )?(verification|security|confirmation|one.?time) code|"
+                        r"enter the (\d.(digit|character) )?code (to|we|that|from)", re.I)
 SENT_STATES = ("applied", "responded", "assessment", "interview", "offer", "hired", "rejected")
 
 
@@ -274,6 +281,8 @@ class Application:
             except queue.Empty:
                 try:  # keeps the browser's events moving, and notices a closed window
                     self.page.wait_for_timeout(50)
+                    if self.view["state"] == "unclear" and EMAIL_CODE.search(self.text):  # the candidate is typing the code
+                        self._sent(self.before)
                 except Exception:
                     if not self.ctx.pages:
                         if self.view["state"] != "sent":
@@ -508,7 +517,7 @@ class Application:
             typed = typed or value
             loc.fill("")
             loc.press_sequentially(typed, delay=30)
-            for _ in range(10):  # lists that search a server take a moment
+            for n in range(34):  # lists that search a server take a moment, or longer while they say "Loading"
                 self.page.wait_for_timeout(350)
                 found = self._options(f)
                 choice = same(found)
@@ -518,6 +527,8 @@ class Application:
                     choice = home_city(city, [o["text"] for o in found], country.rpartition(", ")[2])
                     if choice:
                         break
+                if n >= 9 and (found or not frame.evaluate(LOADING_JS)):
+                    break
         if choice:
             target = next(o for o in found if o["text"] == choice)
             frame.locator(f'[data-jh="{target["id"]}"]').first.click(timeout=5000)
@@ -695,18 +706,28 @@ class Application:
         button.click(timeout=15000, no_wait_after=True)
         self._outcome(self.before, 25)
 
+    def _sent(self, before) -> bool:
+        """True once the page confirms the application; the tracker and submitted.md are updated then. Never clicks."""
+        self._scan()
+        new_text = SUCCESS.search(self.text) and not before[1]
+        if not (new_text or (self.page.url != before[0] and SUCCESS_URL.search(urlparse(self.page.url).path))):
+            return False
+        problem = self.on_sent(self.rows)
+        self.clicked = False
+        self._set("sent", "Application sent. The site confirmed it." + (f" {problem}" if problem else ""))
+        return True
+
     def _outcome(self, before, seconds=4):
         """Read what happened after Submit. Never clicks."""
         end = time.time() + seconds
         while True:
             try:
                 self.page.wait_for_timeout(700)
-                self._scan()
-                new_text = SUCCESS.search(self.text) and not before[1]
-                if new_text or (self.page.url != before[0] and SUCCESS_URL.search(urlparse(self.page.url).path)):
-                    problem = self.on_sent(self.rows)
-                    self.clicked = False
-                    return self._set("sent", "Application sent. The site confirmed it." + (f" {problem}" if problem else ""))
+                if self._sent(before):
+                    return
+                if EMAIL_CODE.search(self.text):
+                    return self._set("unclear", f"Not sent yet. The site emailed you a code. In the browser window, type the newest code and click "
+                                     f"“{self.submit['text'] if self.submit else 'Submit'}” there yourself. This window updates when the site confirms it.")
                 if self._captcha() and not before[3]:
                     return self._set("unclear", "The site is asking you to prove you're human. Solve it in the browser window; the site then "
                                      "finishes sending. After that, click Check result.")

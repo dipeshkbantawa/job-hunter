@@ -39,10 +39,12 @@ ONE = """<form id=f novalidate><label for=n>Full name*</label><input id=n name=n
 const places=['Lalitpur, Uttar Pradesh, India','Patan, Bagmati Province, Nepal'],c=document.getElementById('c'),list=document.getElementById('list');
 c.oninput=()=>{list.replaceChildren(...(c.value.toLowerCase().startsWith('lalit')?places:c.value==='Kathmandu'?['Kathmandu, Bagmati Province, Nepal','Kathmandu, Ohio, United States']:[]).map(t=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=t;
  d.onclick=()=>{document.querySelector('.slot').innerHTML='<span class=select__single-value></span>';document.querySelector('.select__single-value').textContent=t;c.value='';list.replaceChildren();};return d;}));};
+if(MODE==='slow'){const show=c.oninput;let wait;c.oninput=()=>{clearTimeout(wait);list.innerHTML='<div role=status>Loading...</div>';wait=setTimeout(show,5000);};}
 c.onkeydown=e=>{if(e.key==='Escape')list.replaceChildren();};
 if(MODE==='notice')document.getElementById('err').textContent='We use cookies';
 document.querySelectorAll('.yn button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.yn button').forEach(x=>x.className='');b.className='_active_x1';});
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const v=id=>document.getElementById(id);
+ if(MODE==='code'&&!v('sc')){v('err').insertAdjacentHTML('beforebegin','<p>A verification code was sent to alex@example.com. To submit your application, enter the 8-character code to confirm you are a human.</p><label for=sc>Security code</label><input id=sc>');v('err').textContent='This field is required.';return;}
  if(!v('ok').checked){v('err').textContent='Please accept the privacy notice';return;}
  fetch('/count',{method:'POST',body:JSON.stringify({name:v('n').value,city:document.querySelector('.slot').textContent,cv:v('r').files[0]?.name,visa:document.querySelector('._active_x1')?.textContent})})
  .then(()=>{if(MODE==='notice')return;document.body.innerHTML=MODE==='silent'?'<p>Hmm.</p>':'<h1>Application submitted!</h1>';});};
@@ -92,6 +94,7 @@ class Rules(unittest.TestCase):
         care = lambda label: classify({"label": label})
         self.assertEqual(care("What gender do you identify as?"), "personal")
         self.assertEqual(care("Passport number"), "secret")
+        self.assertEqual(care("Security code"), "secret")
         self.assertEqual(care("Card number"), "payment")
         for plain in ("Years of experience", "Message", "Current company", "Languages"):
             self.assertEqual(care(plain), "", plain)
@@ -335,6 +338,11 @@ class Forms(unittest.TestCase):
         (self.root / "cv.yaml").write_text(CV.replace("Lalitpur", "Kathmandu"), encoding="utf-8")
         self.assertEqual(self.field(self.start("/one"), "Location")["value"], "Kathmandu, Bagmati Province, Nepal")
 
+    def test_waits_for_a_slow_city_search(self):
+        type(self).mode = "slow"
+        (self.root / "cv.yaml").write_text(CV.replace("Lalitpur", "Kathmandu"), encoding="utf-8")
+        self.assertEqual(self.field(self.start("/one"), "Location")["value"], "Kathmandu, Bagmati Province, Nepal")
+
     def test_sends_once_after_review(self):
         s = self.filled_one()
         self.assertEqual(self.field(s, "Location")["value"], "Patan, Bagmati Province, Nepal")
@@ -380,6 +388,23 @@ class Forms(unittest.TestCase):
         s = self.do("review", values={self.field(s, "I agree")["id"]: "yes"})
         self.assertEqual(self.do("send", review=s["review"]["code"])["state"], "sent")
         self.assertEqual(len(self.sent), 1)
+
+    def test_waits_for_the_candidate_to_type_an_emailed_code(self):
+        type(self).mode = "code"
+        self.filled_one()
+        s = self.do("review")
+        s = self.do("send", review=s["review"]["code"])
+        self.assertEqual((s["state"], self.sent, self.status()), ("unclear", [], "evaluated"))
+        self.assertIn("type the newest code", s["message"])
+        with self.assertRaises(ValueError):
+            self.applying.current.do("send", review="again")
+        self.applying.current._do_type = lambda: (self.applying.current.page.fill("#sc", "12345678"), self.applying.current.page.click("text=Submit application"))
+        self.applying.current.queue.put(("type", {}))  # what the candidate does in the browser window
+        end = time.time() + 20
+        while time.time() < end and self.applying.current.snapshot()["state"] != "sent":
+            time.sleep(0.1)
+        self.assertEqual((self.applying.current.snapshot()["state"], len(self.sent), self.status()), ("sent", 1, "applied"))
+        self.assertTrue((self.folder / "submitted.md").exists())
 
     def test_no_confirmation_is_never_clicked_again(self):
         type(self).mode = "silent"
