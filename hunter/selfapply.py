@@ -58,7 +58,44 @@ WAITING = re.compile(r"submitting|sending|uploading|processing|please wait|loadi
 EMAIL_CODE = re.compile(r"(verification|security|confirmation|one.?time) code (was|has been|is being|is) (sent|emailed)|"
                         r"(sent|emailed) (you )?an? (\d.(digit|character) )?(verification|security|confirmation|one.?time) code|"
                         r"enter the (\d.(digit|character) )?code (to|we|that|from)", re.I)
+CODE_LABEL = re.compile(r"(verification|security|confirmation|one.?time|access|pin)[ -]?code|one-time-code|\botp\b", re.I)
+CODE_BUTTON = re.compile(r"^(verify|validate|confirm)( (the )?(code|email|identity))?$", re.I)  # never the button that sends the form
+REMOVE_FILE = re.compile(r"^(remove|delete|replace)( (the |this )?(resume|résumé|cv|cover letter|file|attachment|document))?$", re.I)
+FILE_NAME = re.compile(r".+\.(pdf|docx?|rtf|odt|txt)$", re.I)
 SENT_STATES = ("applied", "responded", "assessment", "interview", "offer", "hired", "rejected")
+
+
+def saved_files(text: str, ours: list) -> list:
+    """Files the form already holds that aren't this job's, such as a CV kept from an earlier application."""
+    lines, out = [l.strip() for l in text.splitlines() if l.strip()], []
+    for i, line in enumerate(lines):
+        m = REMOVE_FILE.match(line)
+        if not m or not i:
+            continue
+        above = []
+        for l in reversed(lines[max(0, i - 3):i]):
+            if REMOVE_FILE.match(l):  # the rest belongs to the file before this one
+                break
+            above.append(l)
+        name = next((l for l in above if FILE_NAME.match(l)), above[0] if above and m.group(2) else "")
+        stem = name.rstrip(" .…")  # some sites shorten a long name
+        if name and len(name) < 200 and not any(len(stem) > 9 and o.startswith(stem) for o in ours) and name not in out:
+            out.append(name)
+    return out
+
+
+def code_boxes(fields: list) -> list:
+    """The boxes for an emailed code: one box, or one per character. [] if the page asks for none."""
+    texts = [f for f in fields if f["kind"] == "text" and f.get("type") != "password"]
+    first = next((i for i, f in enumerate(texts) if CODE_LABEL.search(f["label"] + " " + f["desc"])), None)
+    if first is None:
+        return []
+    boxes = [texts[first]]
+    for f in texts[first + 1:]:
+        if f["label"] and not CODE_LABEL.search(f["label"] + " " + f["desc"]) and f.get("max") != 1:
+            break
+        boxes.append(f)
+    return boxes
 
 
 def form_url(url: str) -> str:
@@ -218,7 +255,7 @@ class Application:
         self.view = {"state": "opening", "message": "Opening the form in a browser window…", "fields": [], "buttons": {},
                      "notices": [], "choices": [], "page": 1, "url": job["url"]}
         self.fields, self.frames, self.earlier, self.attached, self.notes, self.searches = [], {}, [], {}, {}, {}
-        self.sources, self.lists = {}, {}
+        self.sources, self.lists, self.boxes, self.sent_state = {}, {}, [], None
         self.review, self.shot, self.clicked = None, b"", False
         self.next = self.submit = None
         self.text, self.alerts, self.notices = "", [], []
@@ -237,7 +274,7 @@ class Application:
                 raise ValueError("Still working on the last step. Try again in a moment.")
             if self.view["state"] == "closed" or (self.view["state"] == "sent" and action != "close"):
                 raise ValueError("This application is finished. Start it again from the job if you need to.")
-            if self.clicked and action not in ("read", "close"):  # Submit is never clicked twice on a guess
+            if self.clicked and action not in ("read", "close") and not (action == "code" and self.boxes):  # Submit is never clicked twice on a guess
                 raise ValueError("Submit was already clicked. Check the result first.")
             if self.view["state"] != "sent":
                 self.view.update(state="sending" if action == "send" else "busy", message=BUSY[action])
@@ -360,7 +397,7 @@ class Application:
 
     def _is_application(self) -> bool:
         """False for a page with nothing to send and nowhere to put a CV, an email or a written answer, such as a job search."""
-        return bool(self.submit or self.next or any(f["kind"] in ("file", "textarea") or f.get("type") in ("email", "password") or
+        return bool(self.submit or self.next or self.boxes or any(f["kind"] in ("file", "textarea") or f.get("type") in ("email", "password") or
                                                     "email" in (f["desc"] + f["label"]).lower() for f in self.fields))
 
     def _listing_help(self) -> str:
@@ -434,6 +471,9 @@ class Application:
             alerts += got["alerts"]
             texts.append(got["text"])
         one_needed(fields)
+        self.boxes = code_boxes(fields)
+        for f in self.boxes:
+            f["care"], f["value"] = "secret", ""  # a code is never shown, kept or written to submitted.md
         self.fields, self.text, self.alerts = fields, "\n".join(texts), alerts
         labels = {f["label"].lower() for f in fields}
         submit = [b for b in buttons if SUBMIT.search(b["text"])]
@@ -441,6 +481,7 @@ class Application:
         named = [b for b in submit if "application" in b["text"].lower()]  # not a newsletter's Submit in the page footer
         self.submit = (named or submit or [None])[-1]
         self.next = nxt[-1] if nxt and not submit else None
+        self.buttons = buttons
         self.notices = notices[:12]
 
     def _captcha(self) -> bool:
@@ -465,7 +506,10 @@ class Application:
                 {k: f.get(k) for k in ("id", "label", "question", "kind", "type", "required", "value", "care", "note", "source", "max", "links", "error", "help")}
                 | {"english": myanswers.english(f), "options": [o["text"] for o in f.get("options") or []], "keep": myanswers.rememberable(f)} for f in self.fields],
                 buttons={"next": self.next["text"] if self.next else "", "submit": self.submit["text"] if self.submit else ""},
-                notices=self.notices, captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
+                notices=self.notices, want_code=len(self.boxes), old_files=self._old_files(), captcha=self._captcha(), page=len(self.earlier) + 1, review=None)
+
+    def _old_files(self) -> list:
+        return saved_files(self.text, [self.kit[k].name for k in ("cv", "cover") if self.kit[k]])
 
     def _propose(self):
         """Fill what the CV, answers and letter already answer, then show the whole form."""
@@ -720,9 +764,43 @@ class Application:
             raise Stop("The Submit button can't be clicked, so nothing was sent. A cookie box may be covering it, or the site wants "
                        "something first: look at the browser window, then review again.")
         self.before, self.rows = (self.page.url, bool(SUCCESS.search(self.text)), set(self.alerts), self._captcha()), checked["rows"]
-        self.clicked = True
+        self.clicked, self.sent_state = True, self._answered()
         button.click(timeout=15000, no_wait_after=True)
         self._outcome(self.before, 25)
+
+    def _answered(self) -> list:
+        return [(f["label"], f["value"]) for f in self.fields if f["care"] != "secret"]
+
+    def _do_code(self, text=""):
+        """Type the emailed code the candidate pasted. If Submit was already clicked, that click is finished with the code."""
+        code = re.sub(r"[\s-]", "", str(text))
+        self._guard_site()
+        self._scan()
+        boxes, state = self.boxes, "unclear" if self.clicked else "ready"
+        if not boxes:
+            raise Stop("The page isn't asking for a code now. Look at the browser window.")
+        if not re.fullmatch(r"[A-Za-z0-9]{4,10}", code) or (len(boxes) > 1 and len(boxes) != len(code)):
+            raise Stop(f"That doesn't look like the code. {'This site wants ' + str(len(boxes)) + ' characters. ' if len(boxes) > 1 else ''}Copy only the code from the newest email.")
+        if self.clicked and (not self.submit or self._answered() != self.sent_state):
+            raise Stop("Something on the form changed since you sent it, so the code wasn't typed. Check the browser window, and finish there yourself.")
+        for box, part in zip(boxes, code if len(boxes) > 1 else [code]):
+            self._loc(box["id"]).fill(part, timeout=8000)
+        if self.clicked:
+            self._loc(self.submit["id"]).click(timeout=15000, no_wait_after=True)
+            return self._outcome(self.before, 20, code=True)
+        pressed = False
+        for n in range(20):  # some sites go on by themselves after the last character
+            self.page.wait_for_timeout(500)
+            self._scan()
+            if not self.boxes and (self.fields or self.submit):
+                self._settle(4)
+                self._scan()
+                return self._propose()
+            button = next((b for b in self.buttons if CODE_BUTTON.match(b["text"]) and not b["disabled"]), self.next)
+            if n >= 4 and button and not pressed:
+                pressed = True
+                self._loc(button["id"]).click(timeout=8000, no_wait_after=True)
+        self._show(state, "The site didn't go on after the code. " + self._complaints() + " Use the code from the newest email, or finish this step in the browser window.")
 
     def _sent(self, before) -> bool:
         """True once the page confirms the application; the tracker and submitted.md are updated then. Never clicks."""
@@ -735,7 +813,7 @@ class Application:
         self._set("sent", "Application sent. The site confirmed it." + (f" {problem}" if problem else ""))
         return True
 
-    def _outcome(self, before, seconds=4):
+    def _outcome(self, before, seconds=4, code=False):
         """Read what happened after Submit. Never clicks."""
         end = time.time() + seconds
         while True:
@@ -743,7 +821,12 @@ class Application:
                 self.page.wait_for_timeout(700)
                 if self._sent(before):
                     return
+                if EMAIL_CODE.search(self.text) and code and time.time() < end:
+                    continue  # the code was just typed: give the site time to check it
                 if EMAIL_CODE.search(self.text):
+                    if self.boxes:
+                        return self._set("unclear", ("The site didn't accept that code, so it isn't sent. " + self._complaints() if code else
+                                                     "Not sent yet. The site emailed you a code.") + " Paste the newest one below.", want_code=len(self.boxes))
                     return self._set("unclear", f"Not sent yet. The site emailed you a code. In the browser window, type the newest code and click "
                                      f"“{self.submit['text'] if self.submit else 'Submit'}” there yourself. This window updates when the site confirms it.")
                 if self._captcha() and not before[3]:
@@ -764,7 +847,7 @@ class Application:
 
 
 BUSY = {"open": "Opening the form…", "read": "Reading the form…", "fill": "Putting your answers in the form…", "next": "Going to the next page…", "edit": "Reading the form…",
-        "review": "Preparing the final check…", "send": "Sending. Don't close the browser window…", "close": "Closing…"}
+        "review": "Preparing the final check…", "send": "Sending. Don't close the browser window…", "code": "Entering the code…", "close": "Closing…"}
 
 
 def record(folder: Path, job: dict, rows: list) -> Path:

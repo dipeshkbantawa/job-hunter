@@ -49,6 +49,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Self apply asks Greenhouse, Lever or Ashby whether the job is still open before opening a window. A closed job moves to Closed.
 - Self apply no longer treats a company's job search page as an application form, which left it going round in circles.
 - Self apply opens the form itself for jobs on Oracle career sites (du, for example), instead of stopping at the job ad.
+- Self apply has a box for codes a site emails you: paste the code and it's typed into the site, then the form you already approved is
+  sent. The code isn't saved. Self apply doesn't read your mailbox.
+- Self apply warns when a form still holds a CV or letter from an earlier application, or when it didn't attach this job's CV.
 - Search is faster: it opens SmartRecruiters ads only when the job is in one of your regions.
 - Himalayas: search it by keyword for jobs open to people in your country (`search.home_country`), instead of reading
   only the newest page of all jobs, which almost never had a match.

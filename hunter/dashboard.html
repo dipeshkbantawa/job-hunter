@@ -519,6 +519,20 @@ function openOther(s, open) {
   if (open) box.setAttribute("open", "");
   return box;
 }
+function codeBox(s) {
+  if (!s.want_code) return null;
+  const sent = s.state === "unclear", mail = (s.details.find(d => d[0] === "Email") || [])[1] || "";
+  const go = () => { const text = input.value.trim(); if (!text) return input.focus(); button.disabled = true; applyDo(s, "code", {text}); };
+  const input = el("input", {type: "text", maxlength: "20", autocomplete: "one-time-code", "aria-label": "Code from the email", placeholder: "Paste the code from your email", onkeydown: e => { if (e.key === "Enter") go(); }});
+  const button = el("button", {class: "primary", onclick: go}, sent ? "Enter code and send" : "Enter code");
+  return el("div", {class: "afield"}, el("div", {class: "q"}, "Emailed code"), el("div", {class: "row"}, input, button,
+    /@gmail\.com$/i.test(mail) ? el("a", {href: "https://mail.google.com/mail/u/0/#search/code+newer_than%3A1h", target: "_blank", rel: "noopener noreferrer"}, "Open Gmail") : null),
+    el("div", {class: "muted small"}, "It's typed into the site and not saved." + (sent ? " Then Submit is clicked once, with the answers you already checked." : "")));
+}
+function oldFiles(s) {
+  return s.old_files && s.old_files.length ? el("div", {class: "warnbox"}, "This form already holds " + s.old_files.join(" and ") + ", probably from an earlier application. "
+    + "To send this job's files instead, remove the old ones in the browser window, then click Read the form.") : null;
+}
 function drawApply(s) {
   applyNow = s;
   const dlg = $("applydlg");
@@ -545,7 +559,7 @@ function drawApply(s) {
     ...s.choices.map(c => el("div", {class: "row"}, el("button", {onclick: e => { e.currentTarget.disabled = true; applyDo(s, "open", {url: c.url}); }}, c.text))),
     openOther(s, !s.choices.length), copyDetails(s),
     el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, true)));
-  else if (s.state === "unclear") kids.push(say(s.message, "warnbox"), copyDetails(s),
+  else if (s.state === "unclear") kids.push(say(s.message, "warnbox"), codeBox(s), copyDetails(s),
     el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Check result", "read", null, true)));
   else if (s.state === "review" && s.review) {
     const v = s.review, missing = v.rows.filter(r => r.missing), pages = Math.max(...v.rows.map(r => r.page), 1);
@@ -553,6 +567,8 @@ function drawApply(s) {
     const ok = el("input", {type: "checkbox", onchange: () => { send.disabled = !ok.checked; }});
     kids.push(el("div", {class: "next"}, "Final check. Sending to ", el("b", {}, s.job.company), " for ", el("b", {}, s.job.title), " through " + v.site + ". ", el("a", {href: s.url, target: "_blank", rel: "noopener noreferrer"}, "Open the page")),
       missing.length ? say("Still empty but required: " + missing.map(r => r.label).join("; ") + ". The site will probably refuse the form.", "warnbox") : null,
+      oldFiles(s),
+      !v.rows.some(r => r.value.includes(s.files.cv)) ? say("Self apply didn't attach " + s.files.cv + " to this form. Check the picture below to see which CV is on it.", "warnbox") : null,
       s.captcha ? say("There's a CAPTCHA on the form. Solve it in the browser window before you send.", "warnbox") : null,
       el("table", {class: "review"}, ...v.rows.map(r => el("tr", {}, el("th", {}, (pages > 1 ? r.page + ". " : "") + r.label),
         el("td", {class: r.missing ? "miss1" : r.value ? "" : "muted"}, r.value || "(empty)")))),
@@ -566,7 +582,8 @@ function drawApply(s) {
         "If you type in the browser window instead, click Read the form."),
       s.no_answers ? say("You haven't saved any standard answers yet, so these questions are empty. Fill in My answers once: it completes this form and the next ones.", "warnbox") : null,
       el("div", {class: "row"}, el("button", {class: s.no_answers ? "primary" : "", onclick: openMyAnswers}, "My answers"), el("span", {class: "muted", style: "font-size:12.5px"}, "Save answers that every form asks for, such as gender or how you heard about the job.")),
-      ...s.fields.map(f => applyField(f, s)),
+      oldFiles(s), codeBox(s),
+      ...s.fields.filter(f => !(s.want_code && f.care === "secret" && f.type !== "password")).map(f => applyField(f, s)),
       s.notices.length ? el("div", {class: "row"}, el("span", {class: "muted"}, "Notices on this page:"), ...s.notices.filter(l => /^https?:/.test(l.url)).map(l => el("a", {href: l.url, target: "_blank", rel: "noopener noreferrer"}, l.text || l.url))) : null,
       openOther(s, false), copyDetails(s),
       el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, false, "Read the page again, after changes in the browser window"),

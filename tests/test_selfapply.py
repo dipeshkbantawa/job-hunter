@@ -1,4 +1,5 @@
 """Self apply on local practice forms: it fills them, and sends only the exact answers the candidate reviewed, once."""
+import json
 import tempfile
 import threading
 import time
@@ -9,7 +10,7 @@ from unittest import mock
 
 from hunter import myanswers, selfapply
 from hunter.jd import Posting
-from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick
+from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick, saved_files
 from hunter.tracker import Tracker
 
 CV = """name: Alex Kumar Example
@@ -46,6 +47,7 @@ if(MODE==='notice')document.getElementById('err').textContent='We use cookies';
 document.querySelectorAll('.yn button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.yn button').forEach(x=>x.className='');b.className='_active_x1';});
 document.getElementById('f').onsubmit=e=>{e.preventDefault();const v=id=>document.getElementById(id);
  if(MODE==='code'&&!v('sc')){v('err').insertAdjacentHTML('beforebegin','<p>A verification code was sent to alex@example.com. To submit your application, enter the 8-character code to confirm you are a human.</p><label for=sc>Security code</label><input id=sc>');v('err').textContent='This field is required.';return;}
+ if(MODE==='code'&&v('sc').value!=='12345678'){v('err').textContent='Incorrect code';return;}
  if(!v('ok').checked){v('err').textContent='Please accept the privacy notice';return;}
  fetch('/count',{method:'POST',body:JSON.stringify({name:v('n').value,city:document.querySelector('.slot').textContent,cv:v('r').files[0]?.name,visa:document.querySelector('._active_x1')?.textContent})})
  .then(()=>{if(MODE==='notice')return;document.body.innerHTML=MODE==='silent'?'<p>Hmm.</p>':'<h1>Application submitted!</h1>';});};
@@ -61,6 +63,9 @@ const two=()=>{app.innerHTML='<h2>Preliminary questions</h2><x-box kind=check la
 const done=()=>fetch('/count',{method:'POST',body:'{}'}).then(()=>{history.pushState({},'','/success');app.innerHTML='All good';});one();
 </script>"""
 FIRST = """<label for=e>Email Address</label><input id=e type=email required><label><input type=checkbox required>I agree with the terms and conditions</label><button>NEXT</button>"""
+PIN = """<div id=box><p>Enter the code we sent to your email.</p><label for=pin-code-1>Verification code</label>""" + "".join(
+    f"<input id=pin-code-{i} class=pin maxlength=1>" for i in range(1, 7)) + """<button onclick="if([...document.querySelectorAll('.pin')].map(e=>e.value).join('')==='246810')
+document.getElementById('box').innerHTML='<label for=e>Email</label><input id=e type=email><label for=w>Why us?</label><textarea id=w></textarea><button>Next</button>'">Verify</button></div>"""
 JOBS = """<h1>Jobs</h1><h2>Filter jobs</h2><label for=k>Keywords</label><input id=k type=search><label for=l>Location</label><select id=l><option value="">Choose</option>
 <option>Seoul</option></select><label><input type=checkbox>Remote</label><button>Search jobs</button>"""
 LOGIN = """<form><label>Email<input type=email name=email></label><label>Password<input type=password name=pw></label>
@@ -109,6 +114,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(required([box(), box(), box()]), [True, False, False])
         self.assertEqual(required([box(), box("yes")]), [False, False])
         self.assertEqual(required([box(group="terms"), box(group="privacy")]), [True, True])  # separate consents all count
+
+    def test_files_left_from_an_earlier_application(self):
+        ours = ["Alex_Example_Service_Desk_CV.pdf", "Alex_Example_Cover_Letter_du.pdf"]
+        page = "Supporting Documents\nEngineer_Fixed_Access_Alex.docx\nREMOVE RESUME\nEngineer Carrier Contact Cen…\nRemove cover letter\nLink 1"
+        self.assertEqual(saved_files(page, ours), ["Engineer_Fixed_Access_Alex.docx", "Engineer Carrier Contact Cen…"])
+        self.assertEqual(saved_files("Alex_Example_Service_Desk_CV.pdf\nREMOVE RESUME\nAlex_Example_Cover_Let…\nREMOVE COVER LETTER", ours), [])
+        self.assertEqual(saved_files("Skills\nRemove\nPrivacy notice.pdf\nSubmit", ours), [])
 
     def test_form_url(self):
         self.assertEqual(form_url("https://jobs.ashbyhq.com/acme/123?x=1"), "https://jobs.ashbyhq.com/acme/123/application")
@@ -239,7 +251,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS, "/first": FIRST}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS, "/first": FIRST, "/pin": PIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
             def do_POST(self):
@@ -359,6 +371,39 @@ class Forms(unittest.TestCase):
             s = self.do("open", url=self.applying.current.job["url"])
         self.assertEqual((s["state"], self.field(s, "Email")["value"], self.field(s, "I agree")["value"]), ("ready", "alex@example.com", ""))
 
+    def test_types_the_emailed_code_the_candidate_pastes(self):
+        type(self).mode = "code"
+        self.filled_one()
+        s = self.do("review")
+        self.do("send", review=s["review"]["code"])
+        s = self.do("code", text="not a code!")
+        self.assertEqual((s["state"], self.sent), ("unclear", []))
+        s = self.do("code", text="1234 5678")
+        self.assertEqual((s["state"], len(self.sent), self.status()), ("sent", 1, "applied"), s["message"])
+        self.assertNotIn("12345678", (self.folder / "submitted.md").read_text(encoding="utf-8") + json.dumps(s))
+
+    def test_a_code_does_not_send_a_form_that_changed_after_the_review(self):
+        type(self).mode = "code"
+        self.filled_one()
+        s = self.do("review")
+        self.do("send", review=s["review"]["code"])
+        app = self.applying.current
+        app._do_tamper = lambda: (app.page.fill("#n", "Someone Else"), app._set("unclear"))
+        app.queue.put(("tamper", {}))
+        time.sleep(1)
+        s = self.do("code", text="12345678")
+        self.assertEqual((s["state"], self.sent, self.status()), ("unclear", [], "evaluated"))
+        self.assertIn("changed", s["message"])
+
+    def test_types_a_sign_in_code_one_character_per_box(self):
+        self.start("/pin")
+        s = self.do("read")
+        self.assertEqual((s["want_code"], s["state"]), (6, "ready"), s["message"])
+        s = self.do("code", text="123")
+        self.assertIn("wants 6 characters", s["message"])
+        s = self.do("code", text="246810")
+        self.assertEqual((s["want_code"], self.field(s, "Email")["value"]), (0, "alex@example.com"), s["message"])
+
     def test_a_closed_job_opens_no_window(self):
         gone = Posting("", live="closed", reason="Greenhouse says the job no longer exists")
         with mock.patch("hunter.selfapply.ask_job_system", return_value=gone):
@@ -424,7 +469,8 @@ class Forms(unittest.TestCase):
         s = self.do("review")
         s = self.do("send", review=s["review"]["code"])
         self.assertEqual((s["state"], self.sent, self.status()), ("unclear", [], "evaluated"))
-        self.assertIn("type the newest code", s["message"])
+        self.assertIn("Paste the newest one", s["message"])
+        self.assertEqual(s["want_code"], 1)
         with self.assertRaises(ValueError):
             self.applying.current.do("send", review="again")
         self.applying.current._do_type = lambda: (self.applying.current.page.fill("#sc", "12345678"), self.applying.current.page.click("text=Submit application"))

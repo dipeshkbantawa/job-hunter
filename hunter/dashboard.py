@@ -386,6 +386,7 @@ def make_handler(cfg, tracker, token):
                         raise ValueError("Unknown step.")
                     args = {"review": str(body.get("review") or "")} if action == "send" else \
                         {"url": str(body.get("url") or "")} if action == "open" else \
+                        {"text": str(body.get("text") or "")[:40]} if action == "code" else \
                         {"values": body.get("values") if isinstance(body.get("values"), dict) else {},
                          "remember": body.get("remember") if isinstance(body.get("remember"), list) else []} if action in ("fill", "next", "review") else {}
                     now.do(action, **args)
