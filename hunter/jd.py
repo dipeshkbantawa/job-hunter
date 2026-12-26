@@ -113,7 +113,7 @@ def _page_text(page: str) -> str:
 def _browser_html(url: str, channel: str = "") -> str:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        b = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
+        b = p.chromium.launch(channel=channel or None, chromium_sandbox=True)  # it opens pages nobody has checked
         pg = b.new_page()
         pg.goto(url, wait_until="domcontentloaded", timeout=45000)
         pg.wait_for_timeout(2500)

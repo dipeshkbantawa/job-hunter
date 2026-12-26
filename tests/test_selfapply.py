@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from hunter import myanswers, selfapply
+from hunter import browser, myanswers, selfapply
 from hunter.jd import Posting
 from hunter.selfapply import NEXT, SUBMIT, SUCCESS, classify, form_url, pick, saved_files
 from hunter.tracker import Tracker
@@ -25,7 +25,7 @@ experience:
 """
 # One page: search dropdown, Yes/No buttons, radios, consent, personal and secret questions.
 ONE = """<form id=f novalidate><label for=n>Full name*</label><input id=n name=name required>
-<label for=e>Email*</label><input id=e type=email name=email required>
+<label for=e>Email*</label><input id=e type=email name=email autocomplete=new-password required>
 <label for=c>Location (City)*</label><div class=select__control><span class=slot></span><input id=c role=combobox aria-autocomplete=list></div><div id=list></div>
 <div role=group aria-labelledby=rl><div id=rl>Resume/CV*</div><button type=button>Attach</button><label for=r>Attach</label><input id=r type=file name=resume></div>
 <div class=q><p>Do you need a visa?*</p><div class=yn><button type=button>Yes</button><button type=button>No</button><input type=checkbox name=visa style="display:none"></div></div>
@@ -69,6 +69,10 @@ PIN = """<div id=box><p>Enter the code we sent to your email.</p><label for=pin-
 document.getElementById('box').innerHTML='<label for=e>Email</label><input id=e type=email><label for=w>Why us?</label><textarea id=w></textarea><button>Next</button>'">Verify</button></div>"""
 JOBS = """<h1>Jobs</h1><h2>Filter jobs</h2><label for=k>Keywords</label><input id=k type=search><label for=l>Location</label><select id=l><option value="">Choose</option>
 <option>Seoul</option></select><label><input type=checkbox>Remote</label><button>Search jobs</button>"""
+# A job page with a sign-up box over it, as Paycom does. Its email boxes are marked as passwords.
+ACCOUNT = """<h1>IT Technician</h1><button type=button>Apply</button><div role=dialog aria-modal=true><label for=a>Legal First Name*</label><input id=a required>
+<label for=b>Email Address*</label><input id=b name=email autocomplete=new-password required><label for=c>Confirm Email*</label><input id=c name=confirmEmail autocomplete=new-password required>
+<label for=d>PIN*</label><input id=d autocomplete=new-password><button type=button onclick="fetch('/count',{method:'POST',body:'{}'})">Continue To Application</button></div>"""
 LOGIN = """<form><label>Email<input type=email name=email></label><label>Password<input type=password name=pw></label>
 <label><input type=checkbox name=rememberme>Remember me</label><button>Continue</button></form>"""
 PAY = """<form><label>Full name<input name=name></label><label>Email<input name=email></label><label>CV<input type=file name=cv></label>
@@ -76,6 +80,12 @@ PAY = """<form><label>Full name<input name=name></label><label>Email<input name=
 
 
 class Rules(unittest.TestCase):
+    def test_the_browser_keeps_its_sandbox(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch("hunter.accounts.lock", return_value=True):
+            p = mock.MagicMock()
+            browser._context(p, {"_root": Path(d)})
+        self.assertIs(p.chromium.launch_persistent_context.call_args.kwargs["chromium_sandbox"], True)
+
     def test_buttons(self):
         for text in ("Submit", "Submit application", "Send application", "Apply", "Submit Application", "Apply for this job"):
             self.assertTrue(SUBMIT.search(text), text)
@@ -252,7 +262,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS, "/first": FIRST, "/pin": PIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/account": ACCOUNT, "/jobs": JOBS, "/first": FIRST, "/pin": PIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
             def do_POST(self):
@@ -548,6 +558,14 @@ class Forms(unittest.TestCase):
         self.assertIn("web address", self.do("open", url="javascript:alert(1)")["message"])
         s = self.do("open", url=f"http://127.0.0.1:{self.site.server_port}/one")  # the employer's form, pasted in
         self.assertEqual((s["state"], self.field(s, "Email")["value"]), ("ready", "alex@example.com"))
+
+    def test_a_sign_up_box_is_left_to_the_candidate(self):
+        for s in (self.start("/account"), self.do("read")):
+            self.assertEqual((s["state"], s["fields"], s["buttons"]), ("needs_form", [], {"next": "", "submit": ""}))
+            self.assertIn("create an account", s["message"])
+        now = self.applying.current
+        self.do("review")
+        self.assertEqual((now.review, now.clicked, self.sent), (None, False, []))
 
     def test_uses_and_remembers_saved_answers(self):
         myanswers.save(self.root, {"answers": {"gender": "Male", "heard": "Job board"}, "accept_privacy": True})

@@ -47,9 +47,12 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   JobStreet, Jobsdb, Kumarijob, Wellfound, Wanted, JobKorea and Kowork to your own browser, until their rules are checked.
 
 ### Security
+- The browser windows Job Hunter opens for forms and job ads run with Chrome's sandbox on. Playwright turns it off unless asked.
 - On Windows, only your account can open `data/browser-profile`, which holds the sign-ins Self apply remembers.
 
 ### Fixed
+- Self apply took a sign-up box (Paycom's **Continue To Application**) for the application, with the job page's Apply button as Send.
+  It now asks you to create the account yourself first. Email boxes marked as passwords to stop autofill are filled in.
 - Self apply shows and records files on Greenhouse forms, which remove the upload box once they have the file. The final check
   warned that your CV wasn't attached when it was.
 - `update-cv` could attach your CV on LinkedIn, Indeed and Glassdoor, although it left their other fields alone.

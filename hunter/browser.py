@@ -268,7 +268,7 @@ def _context(p, cfg):
     profile_dir.mkdir(parents=True, exist_ok=True)
     if not accounts.lock(profile_dir):
         print("Couldn't limit data/browser-profile, which holds your sign-ins, to your Windows account.")
-    kwargs = {"headless": False, "no_viewport": True, "args": ["--start-maximized"]}
+    kwargs = {"headless": False, "no_viewport": True, "chromium_sandbox": True, "args": ["--start-maximized"]}  # Playwright turns the sandbox off by default
     if opts.get("channel"):          # "chrome" or "msedge" = use your installed browser
         kwargs["channel"] = opts["channel"]
     return p.chromium.launch_persistent_context(str(profile_dir), **kwargs)

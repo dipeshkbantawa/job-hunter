@@ -106,7 +106,8 @@ frameNo => {
       const text = e.tagName === "INPUT" ? clean(e.value) : clean(e.innerText);
       fields.push({...base(e, label), kind: "combobox", value: picked || (/^(select|choose|please)\b/i.test(text) ? "" : text)});
     } else {
-      const secret = e.tagName === "INPUT" && (typeOf(e) === "password" || /one-time-code|^cc-|password/.test(e.getAttribute("autocomplete") || ""));
+      const secret = e.tagName === "INPUT" && (typeOf(e) === "password" || /one-time-code|^cc-/.test(e.getAttribute("autocomplete") || "") ||
+        (/password/.test(e.getAttribute("autocomplete") || "") && !/e-?mail/i.test(e.name + " " + label)));  // some sites mark email boxes that way to stop autofill
       fields.push({...base(e, label), kind: e.tagName === "TEXTAREA" ? "textarea" : "text", type: typeOf(e), secret,
         payment: /^cc-/.test(e.getAttribute("autocomplete") || ""), max: e.maxLength > 0 ? e.maxLength : 0, value: secret ? "" : e.value});
     }

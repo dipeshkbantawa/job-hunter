@@ -48,6 +48,8 @@ AUTOFILL_BOX = re.compile(r"auto-?fill|auto-?complete|easy apply|parse", re.I)
 SUBMIT = re.compile(r"^(submit|send|apply)( now)?$|^(submit|send|complete|finish)( (my|your|the|this))?( job)? application$|"
                     r"^submit (and|&) .{0,20}$|^apply (now )?for this (job|position|role)$", re.I)
 NEXT = re.compile(r"^(next|continue|save (and|&) (continue|next)|next step|proceed)( step| page)?\W*$", re.I)
+# Opens the form only after making an account, often behind a CAPTCHA: the candidate does that part.
+MAKE_ACCOUNT = re.compile(r"^(continue|proceed|go) to (the |your |my )?application$", re.I)
 SUCCESS = re.compile(r"application (has been |was |is )?(successfully )?(submitted|received|sent|complete)\b|"
                      r"(thank you|thanks) for (applying|your application|submitting)|"
                      r"(we.ve|we have|successfully) (successfully )?(received|submitted) (your|the) application", re.I)
@@ -256,6 +258,7 @@ class Application:
                      "notices": [], "choices": [], "page": 1, "url": job["url"]}
         self.fields, self.frames, self.earlier, self.attached, self.notes, self.searches = [], {}, [], {}, {}, {}
         self.sources, self.lists, self.boxes, self.sent_state = {}, {}, [], None
+        self.account = False
         self.placed = {}  # file box -> (its label, file name)
         self.review, self.shot, self.clicked = None, b"", False
         self.next = self.submit = None
@@ -482,6 +485,9 @@ class Application:
         named = [b for b in submit if "application" in b["text"].lower()]  # not a newsletter's Submit in the page footer
         self.submit = (named or submit or [None])[-1]
         self.next = nxt[-1] if nxt and not submit else None
+        self.account = any(MAKE_ACCOUNT.search(b["text"]) for b in buttons) and not any(f["kind"] in ("file", "textarea") for f in fields)
+        if self.account:  # an Apply button on the job page behind the box doesn't send anything
+            self.submit = self.next = None
         self.buttons = buttons
         self.notices = notices[:12]
 
@@ -525,6 +531,10 @@ class Application:
             return self._show("needs_form", "This is a sign-in page, not the application form, so nothing was typed. " + (
                 self._listing_help() if is_listing(self.page.url) else
                 "If the employer needs an account, sign in yourself in the browser window, open the form, then click Read the form."))
+        if self.account:
+            self.fields = []
+            return self._show("needs_form", "This site wants you to create an account before it shows the application form, so nothing was typed. Do that yourself in the "
+                              "browser window, including any CAPTCHA. If it asks for a password, save it in your password manager. When the form opens, click Read the form.")
         combos = [f for f in self.fields if f["kind"] == "combobox" and not f["value"] and f["care"] not in ("secret", "payment")]
         self.kit.update(mine=myanswers.load(self.cfg["_root"]), job=self.job)  # read again, in case it was just edited
         for f in combos[:40]:
