@@ -60,6 +60,7 @@ const one=()=>{app.innerHTML='<h2>Easy Apply</h2><x-box kind=text label="First n
 const two=()=>{app.innerHTML='<h2>Preliminary questions</h2><x-box kind=check label="I confirm everything is true*"></x-box><button onclick="done()">Submit</button>';};
 const done=()=>fetch('/count',{method:'POST',body:'{}'}).then(()=>{history.pushState({},'','/success');app.innerHTML='All good';});one();
 </script>"""
+FIRST = """<label for=e>Email Address</label><input id=e type=email required><label><input type=checkbox required>I agree with the terms and conditions</label><button>NEXT</button>"""
 JOBS = """<h1>Jobs</h1><h2>Filter jobs</h2><label for=k>Keywords</label><input id=k type=search><label for=l>Location</label><select id=l><option value="">Choose</option>
 <option>Seoul</option></select><label><input type=checkbox>Remote</label><button>Search jobs</button>"""
 LOGIN = """<form><label>Email<input type=email name=email></label><label>Password<input type=password name=pw></label>
@@ -114,6 +115,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(form_url("https://jobs.lever.co/acme/123/apply"), "https://jobs.lever.co/acme/123/apply")
         self.assertEqual(form_url("https://acme.recruitee.com/o/engineer"), "https://acme.recruitee.com/o/engineer/c/new")
         self.assertEqual(form_url("https://example.com/jobs/1"), "https://example.com/jobs/1")
+        oracle = "https://abc.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12"
+        self.assertEqual(form_url(oracle), oracle + "/apply/email")
+        self.assertEqual(form_url(oracle + "/apply/email"), oracle + "/apply/email")
 
     def test_employer_forms(self):
         class Reply:
@@ -235,7 +239,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
+                page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/jobs": JOBS, "/first": FIRST}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
             def do_POST(self):
@@ -347,6 +351,13 @@ class Forms(unittest.TestCase):
             s = self.do("read")
             self.assertEqual((s["state"], s["fields"]), ("needs_form", []))
             self.assertIn("isn't an application form", s["message"])
+
+    def test_a_form_that_starts_with_the_email_alone(self):
+        self.assertEqual(self.start("/first")["state"], "needs_form")  # on an unknown site it could be a newsletter
+        self.do("open", url=self.applying.current.job["url"])
+        with mock.patch("hunter.selfapply.form_url", side_effect=lambda u: u + "#form"):
+            s = self.do("open", url=self.applying.current.job["url"])
+        self.assertEqual((s["state"], self.field(s, "Email")["value"], self.field(s, "I agree")["value"]), ("ready", "alex@example.com", ""))
 
     def test_a_closed_job_opens_no_window(self):
         gone = Posting("", live="closed", reason="Greenhouse says the job no longer exists")

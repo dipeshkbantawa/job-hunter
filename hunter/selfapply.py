@@ -68,6 +68,8 @@ def form_url(url: str) -> str:
     ends = {"jobs.ashbyhq.com": "/application", "jobs.lever.co": "/apply", "jobs.eu.lever.co": "/apply", "apply.workable.com": "/apply"}
     if host in ends and path.count("/") >= 2 and not path.endswith(ends[host]):
         return p._replace(path=path + ends[host], query="").geturl()
+    if host.endswith(".oraclecloud.com") and re.search(r"/sites/[^/]+/job/\d+$", path):
+        return p._replace(path=path + "/apply/email", query="").geturl()
     if host.endswith(".recruitee.com") and re.fullmatch(r"/o/[^/]+", path):
         return p._replace(path=path + "/c/new", query="").geturl()
     if host.endswith(".teamtailor.com") and re.fullmatch(r"/jobs/[^/]+", path):
@@ -349,7 +351,8 @@ class Application:
         self._guard_site()
         self._scan()
         kinds = [f["kind"] for f in self.fields]
-        if "file" in kinds or (len(kinds) >= 3 and any("email" in f["desc"] + f["label"].lower() for f in self.fields)):
+        email = any("email" in f["desc"] + f["label"].lower() for f in self.fields)
+        if "file" in kinds or (email and (len(kinds) >= 3 or form_url(url) != url)):  # Oracle's form starts with the email alone
             return self._propose()
         self.fields = []
         self._set("needs_form", self._wall() or (self._listing_help() if is_listing(self.page.url) else "") or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
