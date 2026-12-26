@@ -556,6 +556,7 @@ function drawApply(s) {
   else if (s.state === "sent") kids.push(say(s.message, "okbox"), el("p", {class: "muted"}, "The job is marked as applied, and your answers are saved in its folder as submitted.md. Look for a confirmation email."),
     el("div", {class: "actions"}, stop, el("button", {class: "primary", onclick: () => { applyDo(s, "close"); dlg.close(); }}, "Done")));
   else if (s.state === "needs_form") kids.push(say(s.message, "warnbox"),
+    el("div", {class: "row"}, el("a", {href: s.job.url, target: "_blank", rel: "noopener noreferrer"}, "Open the posting in your normal browser ↗")),
     ...s.choices.map(c => el("div", {class: "row"}, el("button", {onclick: e => { e.currentTarget.disabled = true; applyDo(s, "open", {url: c.url}); }}, c.text))),
     openOther(s, !s.choices.length), copyDetails(s),
     el("div", {class: "actions"}, stop, byHand, el("span", {class: "sp"}), hide, act("Read the form", "read", null, true)));

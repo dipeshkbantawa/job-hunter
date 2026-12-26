@@ -246,7 +246,7 @@ class Rules(unittest.TestCase):
 class Forms(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.sent, cls.mode = [], ""
+        cls.sent, cls.seen, cls.mode = [], [], ""
         outer = cls
 
         class Site(BaseHTTPRequestHandler):
@@ -262,6 +262,7 @@ class Forms(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
+                outer.seen.append(self.path)
                 page = {"/one": ONE, "/two": TWO, "/pay": PAY, "/login": LOGIN, "/account": ACCOUNT, "/jobs": JOBS, "/first": FIRST, "/pin": PIN}.get(self.path, "<p>A job ad</p><a href=/one>Apply</a>")
                 self.reply(f"<script>const MODE='{outer.mode}'</script>" + page)
 
@@ -282,7 +283,7 @@ class Forms(unittest.TestCase):
             import playwright.sync_api  # noqa: F401
         except ImportError:
             self.skipTest("Playwright is not installed")
-        type(self).sent, type(self).mode = [], ""
+        type(self).sent, type(self).seen, type(self).mode = [], [], ""
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -557,6 +558,15 @@ class Forms(unittest.TestCase):
         self.assertIn("sign-in page", self.applying.current.snapshot()["message"])
         self.assertIn("web address", self.do("open", url="javascript:alert(1)")["message"])
         s = self.do("open", url=f"http://127.0.0.1:{self.site.server_port}/one")  # the employer's form, pasted in
+        self.assertEqual((s["state"], self.field(s, "Email")["value"]), ("ready", "alex@example.com"))
+
+    def test_a_listing_site_is_not_opened(self):
+        with mock.patch("hunter.selfapply.is_listing", side_effect=lambda u: u.endswith("/ad")), mock.patch("hunter.selfapply.employer_forms", return_value=[]):
+            s = self.start("/ad")
+            self.assertEqual(s["state"], "needs_form")
+            self.assertIn("employer's own form", s["message"])
+            self.assertNotIn("/ad", self.seen)
+            s = self.do("open", url=f"http://127.0.0.1:{self.site.server_port}/one")  # the employer's form, pasted in
         self.assertEqual((s["state"], self.field(s, "Email")["value"]), ("ready", "alex@example.com"))
 
     def test_a_sign_up_box_is_left_to_the_candidate(self):

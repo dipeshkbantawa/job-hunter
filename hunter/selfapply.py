@@ -368,6 +368,8 @@ class Application:
             forms = employer_forms(self.job["title"], self.job["company"])
         if len(forms) > 1:
             return self._set("needs_form", f"{self.job['company']} has {len(forms)} jobs with this title. Choose the right one.", choices=forms)
+        if is_listing(url) and not forms:  # these sites often stop automated browsers with a bot check, so the candidate looks there
+            return self._set("needs_form", self._listing_help(url))
         self._go(forms[0]["url"] if forms else url)
 
     def _do_open(self, url=""):
@@ -396,7 +398,7 @@ class Application:
         if "file" in kinds or (email and (len(kinds) >= 3 or form_url(url) != url)):  # Oracle's form starts with the email alone
             return self._propose()
         self.fields = []
-        self._set("needs_form", self._wall() or (self._listing_help() if is_listing(self.page.url) else "") or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
+        self._set("needs_form", self._wall() or (self._listing_help(self.page.url) if is_listing(self.page.url) else "") or "Open the application form in the browser window: click Apply there, and sign in if the site asks. "
                   "Then click Read the form.", fields=[], buttons={}, url=self.page.url)
 
     def _is_application(self) -> bool:
@@ -404,9 +406,9 @@ class Application:
         return bool(self.submit or self.next or self.boxes or any(f["kind"] in ("file", "textarea") or f.get("type") in ("email", "password") or
                                                     "email" in (f["desc"] + f["label"]).lower() for f in self.fields))
 
-    def _listing_help(self) -> str:
-        return (f"{urlparse(self.page.url).hostname} only lists this job, and I couldn't find the employer's form by myself. Open the posting in your "
-                "normal browser, click Apply until you reach the employer's own form, copy its address and paste it below.")
+    def _listing_help(self, url: str) -> str:
+        return (f"{(urlparse(url).hostname or '').removeprefix('www.')} only lists this job, and Self apply couldn't find the employer's own form. Open the posting in your "
+                "normal browser and click Apply until you reach the employer's site. Then copy that page's address and paste it below.")
 
     def _signin(self) -> bool:
         """A sign-in or sign-up page: it asks for a password but not for a CV or a written answer."""
@@ -437,8 +439,8 @@ class Application:
         try:
             frames = [f.url for f in self.page.frames]
             if any("captcha-delivery" in u for u in frames) or WALL.search(self.page.title() or ""):
-                return ("This site is checking that you're human. Solve it in the browser window, then click Read the form. "
-                        "If it keeps blocking, apply in your normal browser with Copy details.")
+                return ("This site is checking that you're human. Try it once in the browser window, then click Read the form. If it doesn't let you through, "
+                        "the site doesn't accept this window: open the posting in your normal browser and apply there with Copy details.")
         except Exception:
             pass
         return ""
@@ -529,7 +531,7 @@ class Application:
         if self._signin():
             self.fields = []
             return self._show("needs_form", "This is a sign-in page, not the application form, so nothing was typed. " + (
-                self._listing_help() if is_listing(self.page.url) else
+                self._listing_help(self.page.url) if is_listing(self.page.url) else
                 "If the employer needs an account, sign in yourself in the browser window, open the form, then click Read the form."))
         if self.account:
             self.fields = []

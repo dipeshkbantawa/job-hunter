@@ -45,6 +45,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 - Naukrigulf joins LinkedIn, Indeed and Glassdoor: their terms ban automated tools, so Job Hunter no longer reads or opens
   them itself. Paste the ad's text instead. Self apply, `apply` and `update-cv` also leave Bayt, GulfTalent, Seek,
   JobStreet, Jobsdb, Kumarijob, Wellfound, Wanted, JobKorea and Kowork to your own browser, until their rules are checked.
+- Self apply no longer opens listing sites (Himalayas, Jobicy and others) in its own window when it can't find the employer's form,
+  because they often stop it with a bot check. It links to the posting for your normal browser and asks for the form's address.
 
 ### Security
 - The browser windows Job Hunter opens for forms and job ads run with Chrome's sandbox on. Playwright turns it off unless asked.
