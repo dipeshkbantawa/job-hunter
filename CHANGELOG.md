@@ -4,6 +4,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 `hunter/__init__.py` (`python -m hunter --version`). Each release is tagged `vX.Y.Z` in git.
 
 ## [Unreleased]
+
+## [0.8.0] - 2026-12-29
 ### Added
 - `/job-hunter mail` and `/job-hunter assessments` in Claude Code. `hunter mail --list` shows the emails that still need you.
 - `tests/run_all.py` runs every test in about a minute.
