@@ -358,6 +358,24 @@ class Page(unittest.TestCase):
                 server.server_close()
                 tracker.db.close()
 
+    def test_the_dashboard_starts_and_stops_with_its_mail_watch(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(mailbox, "watch") as watch, \
+                mock.patch.object(dashboard.HTTPServer, "serve_forever", side_effect=KeyboardInterrupt):
+            tracker = Tracker(Path(d) / "data" / "jobs.db")
+            with self.assertRaises(KeyboardInterrupt):
+                dashboard.serve({"_root": Path(d), "search": {}, "profile": {}}, tracker, 18765, False)
+            tracker.db.close()
+            self.assertTrue(watch.call_args.args[1].is_set())
+
+    def test_the_watch_checks_mail_and_reminds(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(mailbox, "check") as check, mock.patch.object(mailbox.assessments, "remind") as remind, \
+                mock.patch.dict(mailbox._running, clear=True):
+            Tracker(Path(d) / "data" / "jobs.db").db.close()
+            mailbox._save(Path(d), keys="x")
+            stop = mock.Mock(wait=mock.Mock(side_effect=[False, False, True]))
+            mailbox.watch({"_root": Path(d)}, stop)
+            self.assertEqual((check.call_count, remind.call_count), (1, 2))  # mail once in 10 minutes, reminders every round
+
 
 if __name__ == "__main__":
     unittest.main()

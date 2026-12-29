@@ -25,7 +25,7 @@ from urllib.parse import urlencode, urlparse
 
 import requests
 
-from . import matcher
+from . import assessments, matcher
 from .sources import Job
 from .tracker import ACTIVE, STATUSES, Tracker
 
@@ -85,7 +85,7 @@ RULES = (  # first match wins; each sentence is read on its own, and "if you are
     ("offer", re.compile(r"pleased to offer you|(?:your|the|an) offer letter|like to offer you (?:the|a) (?:position|role|job)|offer of employment", re.I)),
     ("assessment", re.compile(
         r"(?:complete|take|start|invit\w+)[^.]{0,60}\b(?:assessment|online test|coding (?:test|challenge)|skills? test|questionnaire|video interview)"
-        r"|\bchat(?:[ -]based)? interview\b"
+        r"|\bchat(?:[ -]based)? interview\b|\bAI[ -](?:led |based |powered )?interview\b"
         r"|\b(?:hackerrank|codility|testgorilla|hirevue)\b|take[- ]home (?:test|assignment)|(?:assessment|test) (?:link|invitation)", re.I)),
     ("interview", re.compile(
         r"(?:invit\w+|schedul\w+|arrang\w+|book|set up|like to|confirm\w*)[^.]{0,60}\b(?:interview|phone screen|(?:video |phone |intro\w* )?call|chat with)\b"
@@ -397,14 +397,21 @@ def _through_site(msg: dict) -> tuple:
     return "", ""
 
 
+def _named(row: dict, said: str) -> bool:
+    """Does the email give this job's title? Tracked titles can end in the company: 'Service Desk Technician - zu Careers'."""
+    title = (row["title"] or "").lower()
+    core = re.split(r"\s+[-–—|@]\s+" + re.escape(short_name(row["company"])) + r"\b", title)[0].strip()
+    return bool(title) and (title in said or (len(core) >= 8 and core in said))
+
+
 def _jobs_for(msg: dict, rows: list, in_body: bool) -> list:
     """The tracked jobs this email can be about: those in progress first, then the one whose title it names."""
     for wanted in (ACTIVE, ("evaluated", "saved"), ("new",), ("rejected",)):
         said = (msg["subject"] + " " + msg["text"][:4000]).lower()
         hits = [r for r in rows if r["status"] in wanted and _about(msg, r["company"], in_body) and _in_time(msg, r)
-                and (wanted != ("new",) or (r["title"] or "").lower() in said)]  # a job not looked at yet must be named
+                and (wanted != ("new",) or _named(r, said))]  # a job not looked at yet must be named
         if hits:
-            named = [r for r in hits if (r["title"] or "").lower() in said]
+            named = [r for r in hits if _named(r, said)]
             return named if len(named) == 1 else hits
     return []
 
@@ -448,6 +455,8 @@ def understand(msg: dict, rows: list):
         else:
             if received or RULES[-1][1].search(msg["subject"]):
                 kind, why = "received", received
+    if kind == "reply" and assessments.COMPLETED.search(msg["subject"] + "\n" + msg["text"][:4000]):
+        kind = "received"  # an automatic thank-you for a finished test, not an answer
     warn = ""
     if host in FREE_MAIL and kind != "verify":
         warn = f"Sent from a personal {host} address, not the company's. Check it's real before you answer or send documents."
@@ -608,6 +617,23 @@ def start_over(cfg: dict, tracker) -> None:
         _save(cfg["_root"], last_check="", error="")
 
 
+def _read_tests_again(tracker, token: str, rows: list) -> None:
+    ids = [r[0] for r in tracker.db.execute("SELECT id FROM mail WHERE kind IN ('assessment', 'reply', 'received', 'rejected', 'interview', 'offer') ORDER BY date")]
+    with ThreadPoolExecutor(5) as pool:
+        for msg in [parse(m) for m in pool.map(lambda i: _message(token, i), ids) if m]:
+            what = understand(msg, rows)
+            if what:
+                assessments.note(tracker, msg, what)
+
+
+def tests_again(cfg: dict, tracker) -> None:
+    """Find the tests again in mail already read."""
+    token = _access(cfg["_root"])
+    _table(tracker)
+    assessments.forget(tracker)
+    _read_tests_again(tracker, token, [dict(r) for r in tracker.db.execute("SELECT id, title, company, url, status, applied_at, found_at FROM jobs")])
+
+
 def _check(cfg, tracker, notify):
     root = cfg["_root"]
     _table(tracker)
@@ -626,6 +652,8 @@ def _check(cfg, tracker, notify):
             page = got.get("nextPageToken")
             if not page:
                 break
+    if not state.get("tests_read"):  # mail read before the Assessments tab existed
+        _read_tests_again(tracker, token, rows)
     with ThreadPoolExecutor(5) as pool:
         messages = [parse(m) for m in pool.map(lambda i: _message(token, i), ids) if m]
     news, jobs = [], 0
@@ -648,6 +676,7 @@ def _check(cfg, tracker, notify):
             (msg["id"], msg["at"].isoformat(timespec="seconds"), "" if quiet else f"{msg['name']} <{msg['address']}>".strip(), what["subject"][:200], what["kind"],
              what["company"], ",".join(what["jobs"]), what["why"], what["warn"], what["suggest"], int(what["handled"]))).rowcount
         if fresh and what["kind"] not in ("ignored", "alert"):
+            assessments.note(tracker, msg, what)
             news.append((msg, what))
     # Nothing left to do about old mail, codes that have run out, or a reminder that a newer one replaces.
     tracker.db.execute("UPDATE mail SET handled=1 WHERE handled=0 AND ((date < ? AND suggest='') OR (kind='verify' AND date < ?) OR (jobs<>'' AND EXISTS "
@@ -655,7 +684,7 @@ def _check(cfg, tracker, notify):
                        ((started - timedelta(days=OLD_DAYS)).isoformat(), (started - timedelta(days=1)).isoformat()))
     tracker.db.execute("DELETE FROM mail WHERE date < ?", ((started - timedelta(days=KEEP_DAYS)).isoformat(),))
     tracker.db.commit()
-    _save(root, last_check=started.isoformat(timespec="seconds"), error="")
+    _save(root, last_check=started.isoformat(timespec="seconds"), error="", tests_read=True)
     if notify:
         recent = [(m, w) for m, w in news if started - m["at"] < timedelta(days=2) and not (first and w["kind"] == "verify" and started - m["at"] > timedelta(hours=1))]
         if len(recent) > 3:
@@ -702,6 +731,28 @@ def start_check(cfg: dict) -> None:
                 tracker.db.close()
             _running["on"] = False
     threading.Thread(target=work, daemon=True).start()
+
+
+def watch(cfg: dict, stop: threading.Event, minutes: int = 10) -> None:
+    """While the dashboard runs: check the mail every 10 minutes and remind about tests, with Windows notifications."""
+    while not stop.wait(20):
+        tracker = None
+        try:
+            tracker = Tracker(cfg["_root"] / "data" / "jobs.db")
+            state = load(cfg["_root"])
+            last = max(state.get("last_check") or "", _running.get("tried", ""))
+            if state.get("keys") and not _running.get("on") and (not last or datetime.now() - datetime.fromisoformat(last) >= timedelta(minutes=minutes)):
+                _running.update(on=True, tried=datetime.now().isoformat())
+                try:
+                    check(cfg, tracker)
+                finally:
+                    _running["on"] = False
+            assessments.remind(cfg, tracker)
+        except Exception as ex:  # shown on the Mail tab; the next round tries again
+            print(f"  ! mail check: {ex}")
+        finally:
+            if tracker:
+                tracker.db.close()
 
 
 def waiting(tracker) -> int:

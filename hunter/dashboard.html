@@ -174,6 +174,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
     </table><div class="empty" id="gapempty" hidden>No missing skills for these jobs.</div></div>
   </div>
   <div class="card" id="mailbox" hidden></div>
+  <div class="card" id="testsbox" hidden></div>
 <dialog id="skilldlg"></dialog>
 <dialog id="applydlg" class="wide"></dialog>
 <p class="legend"><b>Rating</b>: your 1–5 evaluation of the job (4.0+ = worth applying). <b>ATS</b>: share of the ad's keywords that are in the CV you'd send (tailored CV if built, else your master CV). <b>Missing skills</b>: the ad's keywords that your CV lacks; the <b>Skill gaps</b> tab totals them across jobs. <b>Match</b>: the quick 0–100 score from <code>hunter search</code>.</p>
@@ -201,6 +202,7 @@ const TABS = [
   ["new","New matches", j => j.status === "new"],
   ["due","Follow-ups due", j => !!j.due],
   ["mail","Mail", null],
+  ["tests","Assessments", null],
   ["closed","Closed", j => CLOSED.includes(j.status)],
   ["all","All", () => true],
   ["gaps","Skill gaps", null],
@@ -657,6 +659,7 @@ async function load(keep = true) {
   if (!keep || !D.jobs.some(j => j.id === sel)) sel = null;
   renderKpis(); render();
   if (tab === "mail" && M) loadMailQuietly();
+  if (tab === "tests") loadTests();
 }
 async function loadMailQuietly() {
   const r = await fetch("/api/mail", {cache: "no-store"}).catch(() => null);
@@ -835,6 +838,73 @@ function renderMail() {
         el("td", {}, ...(m.jobs.length ? m.jobs.slice(0, 3).map(j => el("div", {}, el("a", {href: "#", onclick: e => { e.preventDefault(); tab = "all"; kpi = null; $("q").value = ""; sel = j.id; renderKpis(); render(); }}, j.title), " ", statusChip(j.status))) : [el("span", {class: "muted"}, "–")])),
         el("td", {}, mailActions(m))))))),
     list.length ? null : el("div", {class: "empty"}, M.checking ? "Looking through your job mail. The first check can take a minute." : "No job emails found.")].filter(Boolean));
+}
+// Assessments tab: AI interviews and tests, from job mail or added by hand.
+let A = null;
+async function loadTests(body) {
+  let r, out;
+  try { [r, out] = body ? await postJSON("/api/assessment", body) : await fetch("/api/assessments", {cache: "no-store"}).then(async x => [x, await x.json()]); }
+  catch (e) { return toast("The dashboard isn't answering."); }
+  if (!r.ok) return toast(out.error === "not found" ? "Restart the dashboard to use this." : out.error || "That didn't work: " + r.status, 6000);
+  A = out;
+  if (body) await load(); else if (tab === "tests") renderTests();
+  return true;
+}
+function dueText(due) {
+  if (!due) return ["No deadline given", ""];
+  const when = new Date(due), mins = Math.round((when - new Date()) / 60000), h = Math.floor(Math.abs(mins) / 60);
+  const span = h >= 48 ? Math.floor(h / 24) + " days" : h >= 1 ? h + (h === 1 ? " hour" : " hours") : Math.abs(mins) + " minutes";
+  return [when.toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit"}),
+    mins < 0 ? "Passed " + span + " ago. Try the link, it may still work." : span + " left", mins < 1440];
+}
+function testActions(t) {
+  const go = (label, action, primary, title) => el("button", {class: primary ? "primary" : "", title, onclick: () => loadTests({id: t.id, action})}, label);
+  const done = go("Completed", "done", true, "You've finished it; now it's with the employer");
+  const again = go("Reopen", "due", false, "Move it back to Due");
+  const reviewed = el("button", {class: "primary", title: "The employer has answered", onclick: () => {
+    const result = prompt("What did " + t.company + " say? (optional)", ""); if (result !== null) loadTests({id: t.id, action: "reviewed", result}); }}, "Reviewed");
+  const date = el("button", {title: "Set or correct the deadline", onclick: () => testDialog(t)}, "Deadline");
+  const kids = {due: [done, date, go("Not doing it", "skipped", false, "Stops the reminders")], done: [reviewed, again], reviewed: [again], missed: [done, again], skipped: [again]}[t.state];
+  return el("div", {class: "row", style: "margin:0"}, ...kids);
+}
+function testDialog(t) {
+  const dlg = $("skilldlg"), due = el("input", {type: "datetime-local"});
+  if (t) due.value = t.due.slice(0, 16);
+  const job = el("select", {}, new Option("Not in my list", ""), ...D.jobs.filter(j => D.active.includes(j.status)).map(j => new Option(j.company + ": " + j.title, j.id)));
+  const company = el("input", {type: "text", maxlength: "100", placeholder: "Company"}), type = el("select", {}, ...(A?.types || []).map(x => new Option(x, x)));
+  job.onchange = () => { company.parentElement.hidden = !!job.value; };
+  const save = el("button", {class: "primary", onclick: async () => {
+    if (await loadTests(t ? {id: t.id, action: "date", due: due.value} : {action: "add", due: due.value, job: job.value, company: company.value, type: type.value})) dlg.close();
+  }}, "Save");
+  dlg.replaceChildren(el("h3", {}, t ? t.company + ": deadline" : "Add an assessment"),
+    ...(t ? [] : [el("label", {}, "Job", job), el("label", {}, "Company", company), el("label", {}, "Type", type)]),
+    el("label", {}, "Deadline", due), el("div", {class: "actions"}, el("button", {onclick: () => dlg.close()}, "Cancel"), save));
+  dlg.showModal();
+}
+function renderTests() {
+  const q = $("q").value.trim().toLowerCase(), list = A.items.filter(t => !q || [t.company, t.title, t.type, t.label, t.result].join(" ").toLowerCase().includes(q));
+  const day = s => s ? new Date(s).toLocaleDateString([], {day: "numeric", month: "short"}) : "";
+  const row = t => {
+    const [when, left, soon] = dueText(t.due);
+    const time = t.state === "due" ? [el("div", {}, when), left ? el("div", {class: "sub", style: soon ? "color:var(--bad);font-weight:600" : ""}, left) : null]
+      : [t.state === "missed" ? (t.due ? "Was due " + day(t.due) : "Never completed") : t.state === "skipped" ? "–" : "Completed " + day(t.done_at),
+         t.state === "reviewed" ? el("div", {class: "sub"}, "Reviewed " + day(t.reviewed_at) + (t.result ? ": " + t.result : "")) : null];
+    return el("tr", {style: "cursor:default" + (["missed", "skipped"].includes(t.state) ? ";opacity:.7" : "")},
+      el("td", {}, el("div", {}, t.company), el("div", {class: "sub"}, t.job ? el("a", {href: "#", onclick: e => { e.preventDefault(); tab = "all"; kpi = null; $("q").value = ""; sel = t.job; renderKpis(); render(); }}, t.title) : t.title)),
+      el("td", {}, t.type), el("td", {style: "white-space:nowrap"}, day(t.invited)), el("td", {}, ...time.filter(Boolean)),
+      el("td", {}, t.link ? ext(t.link, "Open email") : "–"), el("td", {}, testActions(t)));
+  };
+  const parts = [["Due", ["due"], "Nothing to do right now."], ["Completed, waiting for the employer", ["done"], "None."], ["Reviewed", ["reviewed"], "No answers yet."], ["Missed or not doing", ["missed", "skipped"], ""]];
+  $("testsbox").replaceChildren(
+    el("div", {class: "gaphead"}, el("div", {}, el("b", {}, "AI interviews and tests"), " ", el("span", {class: "muted"}, "· found in your job mail · reminders a day and 3 hours before the deadline")),
+      el("button", {onclick: () => testDialog()}, "Add")),
+    el("div", {class: "tablebox"}, el("table", {class: "gaps"},
+      el("thead", {}, el("tr", {}, ...["Company", "Type", "Invited", "When", "Email", ""].map(h => el("th", {}, h)))),
+      ...parts.map(([name, states, none]) => {
+        const rows = list.filter(t => states.includes(t.state));
+        return rows.length || none ? el("tbody", {}, el("tr", {style: "cursor:default"}, el("td", {colspan: "6", style: "background:var(--chip)"}, el("b", {}, name), " ", el("span", {class: "muted"}, String(rows.length)))),
+          ...(rows.length ? rows.map(row) : [el("tr", {style: "cursor:default"}, el("td", {colspan: "6", class: "muted"}, none))])) : null;
+      }))));
 }
 function siteMatches() {
   const q = $("q").value.trim().toLowerCase(), reg = $("region").value;
@@ -1054,20 +1124,22 @@ function openAddSkill(term) {
 function render() {
   $("tabs").replaceChildren(...TABS.map(([id, label, test]) =>
     el("button", {class: "tab" + (id === tab ? " on" : ""), onclick: () => { tab = id; kpi = null; sel = null; renderKpis(); render(); }},
-      label, el("span", {class: "n"}, test ? D.jobs.filter(test).length : id === "mail" ? D.mail_waiting ?? 0 : id === "sites" ? D.sites.length : gaps().length))));
-  const isGaps = tab === "gaps", isSites = tab === "sites", isMail = tab === "mail", isPanel = isGaps || isSites || isMail;
+      label, el("span", {class: "n"}, test ? D.jobs.filter(test).length : id === "mail" ? D.mail_waiting ?? 0 : id === "tests" ? D.tests_due ?? 0 : id === "sites" ? D.sites.length : gaps().length))));
+  const isGaps = tab === "gaps", isSites = tab === "sites", isMail = tab === "mail", isTests = tab === "tests", isPanel = isGaps || isSites || isMail || isTests;
   document.querySelector(".main").hidden = isPanel;
   $("gapsbox").hidden = !isGaps;
   $("sitesbox").hidden = !isSites;
   $("mailbox").hidden = !isMail;
-  $("region").hidden = $("visa").parentElement.hidden = isMail;
+  $("testsbox").hidden = !isTests;
+  $("region").hidden = $("visa").parentElement.hidden = isMail || isTests;
   $("sort").hidden = isPanel;
-  $("q").placeholder = isGaps ? "Search skills…" : isSites ? "Search sites…" : isMail ? "Search emails…" : "Search title, company, location, notes, missing skills…";
+  $("q").placeholder = isGaps ? "Search skills…" : isSites ? "Search sites…" : isMail ? "Search emails…" : isTests ? "Search assessments…" : "Search title, company, location, notes, missing skills…";
   $("kpifilter").replaceChildren(kpi && !isPanel ? el("span", {class: "filterchip"}, "Showing: " + kpi.label,
     el("button", {title: "Clear", onclick: () => { kpi = null; renderKpis(); render(); }}, "\u2715")) : "");
   if (isGaps) return renderGaps();
   if (isSites) return renderSites();
   if (isMail) return M ? renderMail() : loadMail();
+  if (isTests) return A ? renderTests() : loadTests();
   $("sort").value = [...$("sort").options].some(o => o.value === jobSort.key) ? jobSort.key : "priority";
   markHead("jobhead", jobSort);
   const list = filtered();
@@ -1211,7 +1283,7 @@ $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
   if ($("applydlg").open) return;
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }
-  if (["gaps", "sites", "mail"].includes(tab) && e.key !== "/" && e.key !== "r") return;
+  if (["gaps", "sites", "mail", "tests"].includes(tab) && e.key !== "/" && e.key !== "r") return;
   const ids = filtered().map(j => j.id), i = ids.indexOf(sel);
   if (e.key === "/") { e.preventDefault(); $("q").focus(); }
   else if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); if (ids.length) select(ids[Math.min(i + 1, ids.length - 1)]); }

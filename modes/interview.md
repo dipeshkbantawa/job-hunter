@@ -11,5 +11,7 @@ Write `applications/<id>-<slug>/interview.md`:
 4. **Questions to ask them**: 5, specific to the team and role.
 5. **Practice**: offer to run a mock interview, one question at a time, with feedback after each answer.
 
+For an AI interview or test, `hunter assessments` shows the deadline; after they finish it, run `hunter assessments <number> done`.
+
 After the interview: ask how it went, update `hunter mark <id> interview`, and draft the thank-you
 (`modes/followup.md`).

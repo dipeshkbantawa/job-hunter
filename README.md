@@ -112,10 +112,18 @@ The dashboard's **Mail** tab shows employers' replies, new jobs from your alert 
    project to Personal mode and create a **Desktop app** client.
 2. Click **Connect Gmail** and allow it to view your email. The permission is `gmail.readonly`, so Google refuses to send, change or
    delete anything.
-3. Run `Install-MailTask.ps1` to check every 10 minutes and get Windows notifications. `python -m hunter mail` checks once.
+3. While the dashboard runs, it checks every 10 minutes and shows Windows notifications. Run `Install-MailTask.ps1` to do the same
+   when the dashboard is closed. `python -m hunter mail` checks once, and `mail --again` sorts the last 90 days afresh.
 
 Only mail that looks like job mail is opened. The tracker keeps the sender, subject and one sentence, never the whole email or a code.
 A job's status changes only when you click. **Disconnect** gives the key back to Google and clears the list.
+
+### Assessments
+
+The **Assessments** tab lists AI interviews and tests found in that mail, as **Due**, **Completed** or **Reviewed**. The deadline is the
+earliest one the email gives; correct it with **Deadline**. You get a Windows notification a day before and 3 hours before. An
+employer's "thanks for completing" email moves a test to Completed, and a rejection, interview or offer moves it to Reviewed; the
+buttons do the same by hand. `python -m hunter assessments` lists them. Job Hunter never opens or takes a test for you.
 
 ## Run the search every morning (Task Scheduler)
 

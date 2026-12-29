@@ -1,4 +1,5 @@
 # Creates the JobHunterMail scheduled task: runs `hunter mail` every 10 minutes while you're logged in, with no window.
+# The dashboard does the same while it runs, so this is for when it is closed.
 # Connect Gmail on the dashboard's Mail tab first. If Windows says access is denied, run it as administrator.
 # To remove the task: Unregister-ScheduledTask -TaskName JobHunterMail
 $ErrorActionPreference = 'Stop'

@@ -158,8 +158,10 @@ def cmd_watch(cfg, tracker, args):
 
 
 def cmd_mail(cfg, tracker, args):
-    from . import mailbox
+    from . import assessments, mailbox
     try:
+        if not args.no_notify:
+            assessments.remind(cfg, tracker)  # first, so it works without a connection too
         if args.quiet and not mailbox.load(cfg["_root"]).get("keys"):
             return  # the scheduled check has nothing to do until Gmail is connected
         if args.again:
@@ -170,6 +172,22 @@ def cmd_mail(cfg, tracker, args):
         raise SystemExit(str(ex))
     print(f"{found['emails']} new email(s) about applications, {found['jobs']} new job(s) from alerts. "
           "See them on the dashboard's Mail tab.")
+
+
+def cmd_assessments(cfg, tracker, args):
+    from . import assessments, mailbox
+    try:
+        if args.again:
+            mailbox.tests_again(cfg, tracker)
+        if args.number:
+            if not args.action:
+                raise ValueError("Say what to do: done, reviewed, skipped, due or date.")
+            assessments.mark(tracker, args.number, args.action, args.due, args.result)
+    except ValueError as ex:
+        raise SystemExit(str(ex))
+    for i in assessments.screen(tracker)["items"]:
+        print(f"{i['id']:>3}  {i['label']:<10} {i['company']}: {i['type']}" + (f", due {i['due'].replace('T', ' ')}" if i["due"] else "")
+              + (f" | {i['title']}" if i["title"] else "") + (f" | {i['result']}" if i["result"] else ""))
 
 
 def cmd_digest(cfg, tracker, args):
@@ -716,6 +734,14 @@ def main():
     p.add_argument("--quiet", action="store_true", help="for the scheduled check: do nothing while Gmail isn't connected")
     p.add_argument("--again", action="store_true", help="read and sort the last 90 days again; jobs from alerts you haven't touched are found afresh")
     p.set_defaults(fn=cmd_mail)
+
+    p = sub.add_parser("assessments", help="list AI interviews and tests, or mark one: assessments <number> done|reviewed|skipped|due|date")
+    p.add_argument("number", nargs="?", type=int)
+    p.add_argument("action", nargs="?", choices=("done", "reviewed", "skipped", "due", "date"))
+    p.add_argument("--due", default="", help='with date: "2026-12-30 17:00"')
+    p.add_argument("--result", default="", help="with reviewed: what the employer said")
+    p.add_argument("--again", action="store_true", help="find them again in mail already read; what you added or marked stays")
+    p.set_defaults(fn=cmd_assessments)
 
     p = sub.add_parser("digest", help="rebuild data/digest.html from the tracker (no fetching)")
     p.add_argument("--no-open", action="store_true")
