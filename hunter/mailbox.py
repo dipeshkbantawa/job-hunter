@@ -18,6 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from email.utils import parseaddr
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
@@ -33,7 +34,7 @@ SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 AUTH, TOKEN, REVOKE = ("https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
                        "https://oauth2.googleapis.com/revoke")
 API = "https://gmail.googleapis.com/gmail/v1/users/me/"
-FIRST_DAYS, ALERT_DAYS, KEEP_DAYS, MAX_MESSAGES = 90, 14, 180, 300
+FIRST_DAYS, ALERT_DAYS, KEEP_DAYS, OLD_DAYS, MAX_MESSAGES = 90, 14, 180, 14, 300
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS mail (
     id TEXT PRIMARY KEY, date TEXT, sender TEXT, subject TEXT, kind TEXT, company TEXT, jobs TEXT DEFAULT '',
@@ -64,6 +65,7 @@ NOT_A_TITLE = re.compile(r"(?:view|see|apply|save|unsubscribe|manage|edit|active
                          r"|easily apply|promoted|\d+\+? .*\bjobs?\b.*|.*\bjob alert\b.*|https?:.*", re.I)
 NOT_A_COMPANY = re.compile(r"\d+\s*(?:hour|day|minute|week|applicant|connection)|actively |easy apply|easily apply|promoted|view job"
                            r"|this company|just posted|[$£€₹]|\d,\d{3}|https?:|^new$", re.I)
+APPLIED = re.compile(r"applied on |reviewing applications|job no longer advertised", re.I)  # Seek lists jobs already applied to as well
 
 HIRING = re.compile(r"\b(?:your (?:job )?application|job application|you(?:'ve| have)? applied|for applying|applying (?:for|to)|applicants?|interview"
                     r"|recruit\w*|candidates?|hiring|careers?|talent acquisition|vacanc(?:y|ies)|shortlist\w*|job opening)\b", re.I)
@@ -72,16 +74,19 @@ CODE = re.compile(r"verification (?:code|link)|security code|one[- ]time (?:code
                   r"|(?:verify|confirm) your (?:e-?mail|application|identity|account)|e-?mail verification", re.I)
 CONDITIONAL = re.compile(r"\b(?:[Ii]f|[Ss]hould you|[Oo]nly|[Uu]nless|may|might|[Oo]nce|[Ww]hether"  # "may", but not the month of May
                          r"|will (?:review|contact|be in touch|reach out|get back|get in touch))\b")
+DONE = re.compile(r"thank(?:s| you) (?:so much |very much )?for (?:completing|starting|taking)", re.I)
+UNFINISHED = re.compile(r"\b(?:complete|finish|continue)\b.{0,20}\bappl|\bincomplete\b.{0,20}\bapplication|\bapplication\b.{0,15}\bincomplete", re.I)
 RULES = (  # first match wins; each sentence is read on its own, and "if you are shortlisted..." doesn't count
     ("rejected", re.compile(
         r"regret to inform|not (?:be )?(?:moving|move|proceed\w*|progress\w*|going|taking)\b[^.]{0,30}(?:forward|further|application|candidacy|with you)"
         r"|(?:decided|chosen|chose) (?:not to|to (?:move|proceed|go)[^.]{0,25}other)|(?:move|moving|proceed\w*) (?:forward )?with (?:an)?other"
         r"|(?:was|were|been|is) (?:unsuccessful|not successful|not selected)|no longer (?:being )?(?:considered|under consideration)"
-        r"|will not be (?:progress|proceed|mov|tak)\w*|not been (?:selected|successful|shortlisted)|position has been filled", re.I)),
+        r"|(?:were|was|are|is) not (?:quite )?(?:aligned|a (?:good )?(?:match|fit))|will not be (?:progress|proceed|mov|tak)\w*|not been (?:selected|successful|shortlisted)|position has been filled", re.I)),
     ("offer", re.compile(r"pleased to offer you|(?:your|the|an) offer letter|like to offer you (?:the|a) (?:position|role|job)|offer of employment", re.I)),
     ("assessment", re.compile(
-        r"(?:complete|take|start|invit\w+)[^.]{0,60}\b(?:assessment|online test|coding (?:test|challenge)|skills? test|questionnaire|chat interview|video interview)"
-        r"|\b(?:hackerrank|codility|testgorilla|hirevue|sapia)\b|take[- ]home (?:test|assignment)|(?:assessment|test) (?:link|invitation)", re.I)),
+        r"(?:complete|take|start|invit\w+)[^.]{0,60}\b(?:assessment|online test|coding (?:test|challenge)|skills? test|questionnaire|video interview)"
+        r"|\bchat(?:[ -]based)? interview\b"
+        r"|\b(?:hackerrank|codility|testgorilla|hirevue)\b|take[- ]home (?:test|assignment)|(?:assessment|test) (?:link|invitation)", re.I)),
     ("interview", re.compile(
         r"(?:invit\w+|schedul\w+|arrang\w+|book|set up|like to|confirm\w*)[^.]{0,60}\b(?:interview|phone screen|(?:video |phone |intro\w* )?call|chat with)\b"
         r"|interview (?:invitation|invite|confirm\w+|schedul\w+|details)|(?:share|send|let (?:me|us) know)[^.]{0,30}availability", re.I)),
@@ -90,7 +95,7 @@ RULES = (  # first match wins; each sentence is read on its own, and "if you are
         r"|application (?:has been |was |is )?(?:successfully )?(?:received|submitted|sent|viewed)|application confirmation", re.I)),
 )
 LABEL = {"rejected": "Rejection", "offer": "Offer", "assessment": "Test or assessment", "interview": "Interview", "received": "Application received",
-         "reply": "Reply", "verify": "Code or link to confirm", "alert": "Job alert"}
+         "reply": "Reply", "unfinished": "Application not finished", "verify": "Code or link to confirm", "alert": "Job alert"}
 SUFFIX = set("pte ltd limited inc llc llp corp corporation co company gmbh plc pvt pty group holdings singapore asia nepal australia"
              " international private pjsc fze".split())
 PLACES = set("singapore australia nepal korea dubai emirates hong new south united global national first".split())
@@ -335,7 +340,7 @@ def parse(raw: dict) -> dict:
     lines = html_lines("\n".join(markup))
     return {"id": raw["id"], "at": datetime.fromtimestamp(int(raw.get("internalDate") or 0) / 1000), "name": name, "address": address.lower(),
             "subject": " ".join(head.get("subject", "").split()), "plain": "\n".join(plain), "lines": lines, "bulk": "list-unsubscribe" in head,
-            "text": re.sub(r"[ \t]+", " ", "\n".join(plain).strip() or "\n".join(t for t, _ in lines))}
+            "text": re.sub(r"[ \t\xa0]+", " ", unescape("\n".join(plain)).strip() or "\n".join(t for t, _ in lines))}
 
 
 # --- what an email is about ---------------------------------------------------------------------------------------------
@@ -355,7 +360,7 @@ def short_name(company: str) -> str:
 def _about(msg: dict, company: str, in_body: bool) -> bool:
     """Is this email from, or about, that company?"""
     name = short_name(company)
-    if len(name) < 2:
+    if len(name) < 2 or name in ("confidential", "private advertiser"):
         return False
     host = msg["address"].rpartition("@")[2]
     words, labels = name.split(), set(host.split(".")[:-1])
@@ -372,12 +377,33 @@ def _about(msg: dict, company: str, in_body: bool) -> bool:
     return re.search(r"(?<![\w])" + re.escape(name) + r"(?![\w])", said, re.I) is not None
 
 
+def _in_time(msg: dict, job: dict) -> bool:
+    """An email from well before this job was applied to or found is about an earlier application to the same company."""
+    start = job.get("applied_at") or job.get("found_at")
+    return not start or msg["at"] >= datetime.fromisoformat(start) - timedelta(days=14)
+
+
+def _through_site(msg: dict) -> tuple:
+    """(company, job title) of an application sent through LinkedIn or Seek: their emails come from the site, not the employer."""
+    subject, text = msg["subject"], " ".join(msg["text"][:1500].split())
+    if m := re.search(r"application to (.+) at (.+)$", subject):
+        return m[2].strip(), m[1].strip()
+    if m := re.search(r"application (?:was sent to|was viewed by) (.+)$", subject):
+        return m[1].strip(), ""
+    if m := re.search(r"^(.+?) has viewed your application(?: for (.+))?$", subject):
+        return m[1].strip(), (m[2] or "").strip()
+    if m := re.search(r"application for (.{2,150}?) was successfully submitted to (.{2,80}?)\.? (?:%%|seek\b|Each employer)", text):
+        return m[2].strip(), m[1].strip()
+    return "", ""
+
+
 def _jobs_for(msg: dict, rows: list, in_body: bool) -> list:
     """The tracked jobs this email can be about: those in progress first, then the one whose title it names."""
     for wanted in (ACTIVE, ("evaluated", "saved"), ("new",), ("rejected",)):
-        hits = [r for r in rows if r["status"] in wanted and _about(msg, r["company"], in_body)]
+        said = (msg["subject"] + " " + msg["text"][:4000]).lower()
+        hits = [r for r in rows if r["status"] in wanted and _about(msg, r["company"], in_body) and _in_time(msg, r)
+                and (wanted != ("new",) or (r["title"] or "").lower() in said)]  # a job not looked at yet must be named
         if hits:
-            said = (msg["subject"] + " " + msg["text"][:4000]).lower()
             named = [r for r in hits if (r["title"] or "").lower() in said]
             return named if len(named) == 1 else hits
     return []
@@ -393,7 +419,7 @@ def understand(msg: dict, rows: list):
     site = next((a[0] for a in ALERTS if _within(host, a[1])), "")
     system = _within(host, ATS)
     head = msg["name"] + "\n" + msg["subject"] + "\n" + msg["text"][:4000]
-    if site and not re.search(r"your (?:job )?application|you applied", msg["subject"], re.I):
+    if site and (not re.search(r"your (?:job )?application|you applied", msg["subject"], re.I) or re.search(r"new activity in jobs", msg["subject"], re.I)):
         return None
     jobs = _jobs_for(msg, rows, system or bool(site))
     if not system and not site:
@@ -401,13 +427,19 @@ def understand(msg: dict, rows: list):
             return None
     elif system and not (CODE.search(head) or (HIRING if jobs or not msg["bulk"] else STRONG).search(head)):
         return None  # these systems also send payslips and newsletters
+    if msg["bulk"] and not system and not site and not any(_about({**msg, "subject": "", "text": ""}, r["company"], False) for r in jobs):
+        return None  # a newsletter that only mentions the company
     kind, why = "reply", ""
     received = next((s for s in _sentences(msg["text"][:4000]) if RULES[-1][1].search(s)), "")
     if CODE.search(msg["subject"]) or (CODE.search(msg["text"][:800]) and not received):
         kind = "verify"
+    elif UNFINISHED.search(msg["subject"]):
+        kind = "unfinished"
+    elif site and "application_rejected" in msg["plain"]:  # LinkedIn's rejection says so only in its links
+        kind = "rejected"
     else:
         for sentence in [msg["subject"]] + _sentences(msg["text"][:4000]):
-            if CONDITIONAL.search(sentence):
+            if CONDITIONAL.search(sentence) or DONE.search(sentence):
                 continue
             hit = next((k for k, rule in RULES[:-1] if rule.search(sentence)), "")
             if hit:
@@ -420,12 +452,15 @@ def understand(msg: dict, rows: list):
     if host in FREE_MAIL and kind != "verify":
         warn = f"Sent from a personal {host} address, not the company's. Check it's real before you answer or send documents."
     states = {r["status"] for r in jobs}
-    suggest = {"received": "applied", "reply": "responded", "verify": ""}.get(kind, kind)
+    suggest = {"received": "applied", "reply": "responded", "verify": "", "unfinished": ""}.get(kind, kind)
     if suggest in states or (kind == "received" and states & set(ACTIVE)) or (kind == "reply" and states & {"assessment", "interview", "offer"}):
         suggest = ""
     suggest = suggest if jobs else ""
     subject = re.sub(r"\b(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,10}\b", "****", msg["subject"]) if kind == "verify" else msg["subject"]
-    return {"kind": kind, "company": jobs[0]["company"] if jobs else msg["name"] or host, "jobs": [r["id"] for r in jobs], "why": why[:240],
+    company, title = _through_site(msg) if site else ("", "")
+    if title and (not why or why == msg["subject"]):
+        why = title
+    return {"kind": kind, "company": jobs[0]["company"] if jobs else company or msg["name"] or host, "jobs": [r["id"] for r in jobs], "why": why[:240],
             "warn": warn, "suggest": suggest, "subject": subject,
             "handled": kind == "received" and not suggest}
 
@@ -444,19 +479,40 @@ def _job_link(url: str, site: tuple) -> str:
     return "" if re.search(r"unsubscribe|preferences|settings|privacy|help|/(?:alerts?|account|profile|login)\b", url, re.I) else url
 
 
+def _numbered(link: str, site: tuple) -> bool:
+    return bool(site[2] and re.search(site[2], link, re.I))
+
+
+def _with_numbers(jobs: list, plain: str, site: tuple) -> list:
+    """Seek's web version has only tracking links, different in every email. Its text version has the job's number after the title."""
+    text, at, out = " ".join(plain.split()), 0, []
+    for title, company, place, link in jobs:
+        if site[2] and not _numbered(link, site):
+            here = text.find(f"{title} {company}", at)
+            found = re.search(site[2], text[here:here + 1500], re.I) if here >= 0 else None
+            if found:
+                link, at = site[3].format(found[1]), here + len(title)
+        out.append((title, company, place, link))
+    return [j for j in out if _numbered(j[3], site)] or out  # the rest are buttons, not jobs
+
+
 def alert_jobs(msg: dict, site: tuple) -> list:
     """(title, company, place, link) for each job in an alert email, from its text version or its HTML, whichever says more."""
     found_plain, block, before = [], [], []
     for line in msg["plain"].splitlines():
         line = line.strip()
+        if line == "logo" or line.startswith("* "):
+            continue
         link = next((x for x in (_job_link(u.rstrip(">)."), site) for u in re.findall(r"https?://\S+", line)) if x), "")
         if link:
             good = [x for x in block or before if not NOT_A_TITLE.fullmatch(x)]
-            if good:
+            if good and not any(APPLIED.match(x) for x in block or before):
                 found_plain.append((good[0], *(good[1:3] + ["", ""])[:2], link))
             block, before = [], []
         elif not line or re.fullmatch(r"[-=_*\s]{3,}", line):
             block, before = [], block or before
+        elif line.startswith("[http"):  # a picture
+            continue
         else:
             block.append(line)
     found_html, now = [], None
@@ -469,8 +525,10 @@ def alert_jobs(msg: dict, site: tuple) -> list:
             found_html.append(now)
         elif now and len(now[2]) < 6 and not NOT_A_COMPANY.search(text):
             now[2].extend(x.strip() for x in re.split(r"\s[·•|]\s", text) if x.strip() and x.strip() != now[0])
-    found_html = [(t, *(rest[:2] + ["", ""])[:2], link) for t, link, rest in found_html]
-    best = max(found_plain, found_html, key=lambda f: len({j[3] for j in f if j[1]}))
+    found_html = [(t, *(rest[:2] + ["", ""])[:2], link) for t, link, rest in found_html if not any(APPLIED.match(x) for x in rest)]
+    both = (found_plain, found_html) if any(_numbered(j[3], site) for j in found_html) else (found_html, found_plain)
+    best = max(both, key=lambda f: len({j[3] for j in f if j[1]}))
+    best = _with_numbers(best, msg["plain"], site)
     return list({j[3]: j for j in reversed(best)}.values())[::-1]
 
 
@@ -479,7 +537,9 @@ def add_alert_jobs(cfg: dict, tracker, msg: dict, site: tuple) -> tuple:
     from .__main__ import blacklisted, cv_tokens_for
     search, tokens = cfg["search"], cv_tokens_for(cfg)
     added = known = left = 0
+    have = {(r["title"].lower(), short_name(r["company"])) for r in tracker.db.execute("SELECT title, company FROM jobs WHERE company<>'?'")}
     for title, company, place, link in alert_jobs(msg, site):
+        place = "" if place.lower().startswith("posted on") else place
         country = COUNTRY.get(site[0], "")
         place = place if country.lower() in place.lower() else f"{place}, {country}".strip(", ")
         job = Job(site[0].lower() + " alert", title[:150], company[:100] or "?", link, place[:100], msg["at"].date().isoformat(), [],
@@ -488,14 +548,13 @@ def add_alert_jobs(cfg: dict, tracker, msg: dict, site: tuple) -> tuple:
         if not matcher.passes(job, search) or blacklisted(cfg, job.company) or (search.get("regions") and not region):
             left += 1
             continue
-        same = tracker.db.execute("SELECT 1 FROM jobs WHERE id=? OR (lower(title)=? AND lower(company)=? AND company<>'?')",
-                                  (job.id, job.title.lower(), job.company.lower())).fetchone()
-        if same:
+        if (job.title.lower(), short_name(job.company)) in have or tracker.db.execute("SELECT 1 FROM jobs WHERE id=?", (job.id,)).fetchone():
             known += 1
             continue
         score, matched = matcher.score(job, search, tokens)
         rank, label = region or (None, None)
         tracker.upsert(job, score, matched, label, rank, "")
+        have.add((job.title.lower(), short_name(job.company)))
         added += 1
     return added, known, left
 
@@ -539,6 +598,16 @@ def check(cfg: dict, tracker, notify: bool = True) -> dict:
         raise
 
 
+def start_over(cfg: dict, tracker) -> None:
+    """Forget what was read, so the next check sorts it all again. Jobs from alerts stay once you've done anything with them."""
+    _table(tracker)
+    tracker.db.execute("DELETE FROM mail")
+    tracker.db.execute("DELETE FROM jobs WHERE status='new' AND source LIKE '% alert' AND rating IS NULL AND cv_pdf IS NULL AND COALESCE(notes, '')=''")
+    tracker.db.commit()
+    if load(cfg["_root"]):
+        _save(cfg["_root"], last_check="", error="")
+
+
 def _check(cfg, tracker, notify):
     root = cfg["_root"]
     _table(tracker)
@@ -547,7 +616,7 @@ def _check(cfg, tracker, notify):
         _address(root, token)
     first = not state.get("last_check")
     since = started - timedelta(days=FIRST_DAYS) if first else datetime.fromisoformat(state["last_check"]) - timedelta(days=1)
-    rows = [dict(r) for r in tracker.db.execute("SELECT id, title, company, url, status FROM jobs")]
+    rows = [dict(r) for r in tracker.db.execute("SELECT id, title, company, url, status, applied_at, found_at FROM jobs")]
     seen, ids = {r[0] for r in tracker.db.execute("SELECT id FROM mail")}, {}
     for q in queries(rows, since, first):
         page = ""
@@ -580,6 +649,10 @@ def _check(cfg, tracker, notify):
              what["company"], ",".join(what["jobs"]), what["why"], what["warn"], what["suggest"], int(what["handled"]))).rowcount
         if fresh and what["kind"] not in ("ignored", "alert"):
             news.append((msg, what))
+    # Nothing left to do about old mail, codes that have run out, or a reminder that a newer one replaces.
+    tracker.db.execute("UPDATE mail SET handled=1 WHERE handled=0 AND ((date < ? AND suggest='') OR (kind='verify' AND date < ?) OR (jobs<>'' AND EXISTS "
+                       "(SELECT 1 FROM mail later WHERE later.kind=mail.kind AND later.jobs=mail.jobs AND later.date>mail.date)))",
+                       ((started - timedelta(days=OLD_DAYS)).isoformat(), (started - timedelta(days=1)).isoformat()))
     tracker.db.execute("DELETE FROM mail WHERE date < ?", ((started - timedelta(days=KEEP_DAYS)).isoformat(),))
     tracker.db.commit()
     _save(root, last_check=started.isoformat(timespec="seconds"), error="")

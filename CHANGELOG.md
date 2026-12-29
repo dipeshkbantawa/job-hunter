@@ -42,6 +42,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   its Google key for your Windows account.
 - Mail keeps the Google sign-in when the Gmail API is still off, and links to the switch in your own project.
 - Mail reads Gmail at a steady pace and waits when Google's per-minute limit is reached, instead of stopping.
+- Mail reads rejections and receipts sent through LinkedIn and Seek, keeps older applications to the same company apart, skips jobs
+  you already applied to on Seek, and closes old mail by itself. `hunter mail --again` sorts the last 90 days afresh.
 - `hunter mail` checks Gmail once, and `Install-MailTask.ps1` runs it every 10 minutes with Windows notifications.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.

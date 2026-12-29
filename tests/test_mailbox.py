@@ -82,6 +82,33 @@ class Sorting(unittest.TestCase):
             self.assertIsNone(read(sender, subject, text), subject)
         self.assertIsNone(read("Tips <x@tips.com>", "Ace your interview", "Buy now", List_Unsubscribe="<x>"))
 
+    def test_applications_sent_through_a_site(self):
+        got = self.kind("rejected", [], "LinkedIn <jobs-noreply@linkedin.com>", "Your application to Network Engineer at Acme Tech",
+                        "Your update from Acme Tech\nhttps://www.linkedin.com/help?trk=eml-email_jobs_application_rejected_01")
+        self.assertEqual((got["company"], got["why"]), ("Acme Tech", "Network Engineer"))
+        got = self.kind("received", [], "SEEK Applications <noreply@s.seek.com.au>", "Your application was successfully submitted",
+                        "Hi Alex, your application for L2 Engineer was successfully\nsubmitted to Beta Talent\n%%x%%\nseek")
+        self.assertEqual((got["company"], got["why"], got["handled"]), ("Beta Talent", "L2 Engineer", True))
+        self.assertIsNone(read("SEEK Applications <noreply@s.seek.com.au>", "Alex, new activity in jobs you applied for", "Hi"))
+
+    def test_wordings_seen_in_real_mail(self):
+        ats = "zu Careers <x@workflow.mail.em2.cloud.oracle.com>"
+        self.kind("assessment", ["d1"], ats, "Next Steps", "You'll soon receive an invitation to complete a short, AI chat based interview.")
+        self.assertNotIn(read(ats, "zu - Thanks for completing your interview.", "Thanks for completing your chat interview.\n\nPowered by Sapia.ai")["kind"],
+                         ("assessment", "interview"))
+        self.kind("unfinished", ["d1"], ats, "Complete your application for Service Desk Technician", "Thank you for your interest.")
+        self.kind("rejected", [], "Gamma <gamma@candidates.workablemail.com>", "Job Application Notification",
+                  "Unfortunately, on this occasion your skills and experience were not aligned with the position.")
+        self.assertIsNone(read("Weekly <ia@comms.example.org>", "$9b stolen from Coinly | hiring news", "Candidates and careers.", List_Unsubscribe="<x>"))
+
+    def test_an_older_application_to_the_same_company(self):
+        rows = [{**ROWS[3], "applied_at": datetime.now().isoformat()}]
+        msg = lambda days: mailbox.parse(raw("zu Careers <x@taleo.net>", "Your application", "Thank you for applying.", when=datetime.now() - timedelta(days=days)))
+        self.assertEqual(mailbox.understand(msg(2), rows)["jobs"], ["d1"])
+        self.assertEqual(mailbox.understand(msg(60), rows)["jobs"], [])
+        new = [{**ROWS[3], "status": "new"}]
+        self.assertEqual(mailbox.understand(msg(2), new)["jobs"], [])  # a job not looked at yet must be named
+
     def test_a_personal_address_is_flagged(self):
         got = read("Northwind HR <northwind.hr@gmail.com>", "Interview invitation", "We would like to invite you to an interview.")
         self.assertIn("personal gmail.com address", got["warn"])
@@ -123,6 +150,27 @@ class Alerts(unittest.TestCase):
         site = next(a for a in mailbox.ALERTS if a[0] == "Seek")
         got = mailbox.alert_jobs(mailbox.parse(raw("SEEK <noreply@s.seek.com.au>", "jobs", "", SEEK)), site)
         self.assertEqual(got, [("Network Engineer", "Beta Pty Ltd", "Sydney NSW", "https://email.s.seek.com.au/uni/x?u=1")])
+
+    def test_seek_text_has_job_numbers_and_skips_applied_jobs(self):
+        site = next(a for a in mailbox.ALERTS if a[0] == "Seek")
+        text = """logo
+[https://bx.cloud.seek.com.au/a/serpLogo]
+Network Engineer
+Beta Pty Ltd
+Sydney NSW
+ * Great team
+[https://au.seek.com/job/96240001?token=SECRET&tracking=x]
+logo
+[https://bx.cloud.seek.com.au/b/serpLogo]
+Systems Engineer
+Gamma
+Reviewing applications
+[https://seekcdn.com/icon.png]
+Applied on 2 D e c
+[https://au.seek.com/job/96240002?tracking=x]
+"""
+        got = mailbox.alert_jobs(mailbox.parse(raw("SEEK <noreply@s.seek.com.au>", "jobs", text, SEEK)), site)
+        self.assertEqual(got, [("Network Engineer", "Beta Pty Ltd", "Sydney NSW", "https://www.seek.com.au/job/96240001")])
 
 
 class Answer:
@@ -218,6 +266,16 @@ class Checking(unittest.TestCase):
         mailbox.check(self.cfg, self.tracker)
         shown = mailbox.screen(self.root, self.tracker)
         self.assertEqual((shown["address"], shown["error"], shown["fix"]), ("alex@example.com", "", ""))
+
+    def test_start_over(self):
+        self.connect()
+        self.mail = {"3": raw("LinkedIn <jobalerts-noreply@linkedin.com>", "New jobs", LINKEDIN, i="3"),
+                     "5": raw("Chatly <no-reply@us.greenhouse-mail.io>", "Security code", "Code: 483920", when=datetime.now() - timedelta(days=3), i="5")}
+        self.assertEqual(mailbox.check(self.cfg, self.tracker)["jobs"], 1)
+        self.assertEqual([r[0] for r in self.tracker.db.execute("SELECT handled FROM mail WHERE kind='verify'")], [1])  # the code has run out
+        mailbox.start_over(self.cfg, self.tracker)
+        self.assertEqual(self.tracker.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], len(ROWS))
+        self.assertEqual(mailbox.check(self.cfg, self.tracker)["jobs"], 1)
 
     def test_waits_when_google_says_slow_down(self):
         good = Answer({"emailAddress": "alex@example.com"})
