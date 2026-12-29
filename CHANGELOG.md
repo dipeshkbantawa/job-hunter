@@ -4,6 +4,8 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 `hunter/__init__.py` (`python -m hunter --version`). Each release is tagged `vX.Y.Z` in git.
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-29
 ### Added
 - Dashboard: **Self apply** on each job. It fills the application form in a Chrome window from your CV, answers and
   cover letter, lists every question for you to check or complete, and sends once, when you click Send after the final
