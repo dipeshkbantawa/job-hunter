@@ -235,12 +235,27 @@ def _access(root: Path) -> str:
     raise ValueError(f"Google's sign-in service didn't answer properly ({r.status_code}). Try again later.")
 
 
+PACE = 0.3  # seconds between requests: Google limits how much one person's mailbox is read each minute
+LIMITED = r"rateLimitExceeded|RATE_LIMIT_EXCEEDED|Quota exceeded"
+_turn, _next = threading.Lock(), [0.0]
+
+
+def _wait_turn() -> None:
+    with _turn:
+        at = _next[0] = max(time.monotonic(), _next[0] + PACE)
+    time.sleep(max(0, at - time.monotonic()))
+
+
 def _ask(token: str, path: str, params=None):
-    for wait in (1, 3, None):
+    for wait in (2, 20, 65, None):  # the limit is counted by the minute
+        _wait_turn()
         r = requests.get(API + path, params=params, headers={"Authorization": "Bearer " + token}, timeout=30)
-        if r.status_code not in (429, 500, 502, 503) or wait is None:
+        limited = r.status_code == 429 or (r.status_code == 403 and re.search(LIMITED, r.text))
+        if not (limited or r.status_code in (500, 502, 503)) or wait is None:
             break
         time.sleep(wait)
+    if limited:
+        raise ValueError("Google is limiting how fast your mail can be read. Wait a few minutes and click Check now.")
     if r.status_code == 403 and re.search(r"accessNotConfigured|SERVICE_DISABLED|has not been used in project", r.text):
         raise ValueError("The Gmail API is still switched off in your Google Cloud project. Turn it on, wait a minute and click Check now.")
     if not r.ok:

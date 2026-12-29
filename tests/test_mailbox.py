@@ -140,6 +140,10 @@ class Off:
         return {"error": {"message": "off"}}
 
 
+class Busy(Off):
+    text = '{"error": {"message": "Quota exceeded for quota metric", "errors": [{"reason": "rateLimitExceeded"}]}}'
+
+
 class Checking(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -151,6 +155,7 @@ class Checking(unittest.TestCase):
         self.cfg = {"_root": self.root, "profile": {}, "search": {"keywords": ["system administrator", "network engineer"], "regions": ["Singapore", "Australia"], "max_age_days": 14}}
         self.mail, self.posts, self.grant = {}, [], mailbox.SCOPE
         for target in (mock.patch.object(mailbox.requests, "get", self.get), mock.patch.object(mailbox.requests, "post", self.post),
+                       mock.patch.object(mailbox, "PACE", 0),
                        mock.patch.object(mailbox, "_toast", lambda cfg, *a: self.toasts.append(a))):
             target.start()
             self.addCleanup(target.stop)
@@ -213,6 +218,16 @@ class Checking(unittest.TestCase):
         mailbox.check(self.cfg, self.tracker)
         shown = mailbox.screen(self.root, self.tracker)
         self.assertEqual((shown["address"], shown["error"], shown["fix"]), ("alex@example.com", "", ""))
+
+    def test_waits_when_google_says_slow_down(self):
+        good = Answer({"emailAddress": "alex@example.com"})
+        with mock.patch.object(mailbox.time, "sleep") as sleep:
+            with mock.patch.object(mailbox.requests, "get", side_effect=[Busy(), Busy(), good]) as get:
+                self.assertIs(mailbox._ask("short", "profile"), good)
+            self.assertEqual(get.call_count, 3)
+            self.assertTrue({2, 20} <= {c.args[0] for c in sleep.call_args_list})
+            with mock.patch.object(mailbox.requests, "get", return_value=Busy()), self.assertRaisesRegex(ValueError, "limiting how fast"):
+                mailbox._ask("short", "profile")
 
     def test_check(self):
         self.connect()

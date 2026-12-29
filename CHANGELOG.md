@@ -41,6 +41,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   suggests a new status and you click it. It opens only mail that looks like job mail, never saves whole emails or codes, and encrypts
   its Google key for your Windows account.
 - Mail keeps the Google sign-in when the Gmail API is still off, and links to the switch in your own project.
+- Mail reads Gmail at a steady pace and waits when Google's per-minute limit is reached, instead of stopping.
 - `hunter mail` checks Gmail once, and `Install-MailTask.ps1` runs it every 10 minutes with Windows notifications.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
