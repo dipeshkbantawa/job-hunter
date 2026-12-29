@@ -177,11 +177,29 @@ def finish(root: Path, state: str, code: str, error: str = "") -> str:
         raise ValueError("Google refused the sign-in: " + str(got.get("error_description") or got.get("error") or r.status_code))
     if SCOPE not in str(got.get("scope") or "").split():
         raise ValueError("Google didn't give permission to read mail. Connect again and leave the Gmail box ticked.")
-    address = _json(_ask(got["access_token"], "profile")).get("emailAddress", "")
     keys = {"client_id": asked["client_id"], "client_secret": asked["client_secret"], "refresh_token": got["refresh_token"]}
-    _save(root, keys=base64.b64encode(_crypt(json.dumps(keys).encode(), True)).decode(), address=address, error="", last_check="",
+    _save(root, keys=base64.b64encode(_crypt(json.dumps(keys).encode(), True)).decode(), address="", error="", last_check="",
           connected=datetime.now().isoformat(timespec="seconds"))
+    # Saved first: Google shows the client secret only once, so a Gmail API that's still off mustn't lose it.
+    try:
+        return _address(root, got["access_token"])
+    except (ValueError, requests.RequestException):
+        return ""  # the first check says what's wrong
+
+
+def _address(root: Path, token: str) -> str:
+    address = _json(_ask(token, "profile")).get("emailAddress", "")
+    _save(root, address=address)
     return address
+
+
+def _switch(root: Path) -> str:
+    """The page that turns the Gmail API on in the candidate's own project: a client ID starts with its project's number."""
+    try:
+        project = _keys(root).get("client_id", "").partition("-")[0]
+    except (OSError, ValueError):
+        project = ""
+    return "https://console.cloud.google.com/apis/library/gmail.googleapis.com" + (f"?project={project}" if project.isdigit() else "")
 
 
 def disconnect(root: Path, tracker) -> None:
@@ -224,7 +242,7 @@ def _ask(token: str, path: str, params=None):
             break
         time.sleep(wait)
     if r.status_code == 403 and re.search(r"accessNotConfigured|SERVICE_DISABLED|has not been used in project", r.text):
-        raise ValueError("The Gmail API is still switched off in your Google Cloud project. Turn it on, wait a minute and try again.")
+        raise ValueError("The Gmail API is still switched off in your Google Cloud project. Turn it on, wait a minute and click Check now.")
     if not r.ok:
         raise ValueError(f"Gmail refused the request ({r.status_code}): " + str((_json(r).get("error") or {}).get("message", ""))[:200])
     return r
@@ -510,6 +528,8 @@ def _check(cfg, tracker, notify):
     root = cfg["_root"]
     _table(tracker)
     state, started, token = load(root), datetime.now(), _access(root)
+    if not state.get("address"):
+        _address(root, token)
     first = not state.get("last_check")
     since = started - timedelta(days=FIRST_DAYS) if first else datetime.fromisoformat(state["last_check"]) - timedelta(days=1)
     rows = [dict(r) for r in tracker.db.execute("SELECT id, title, company, url, status FROM jobs")]
@@ -612,7 +632,7 @@ def screen(root: Path, tracker) -> dict:
                       "suggest": "" if done else r["suggest"], "label": LABEL.get(r["kind"], r["kind"]), "link": open_link(r["id"]),
                       "jobs": [{"id": j["id"], "title": j["title"], "company": j["company"], "status": j["status"]} for j in about]})
     return {"connected": bool(state.get("keys")), "address": state.get("address", ""), "last_check": state.get("last_check", ""),
-            "error": state.get("error", ""), "checking": bool(_running.get("on")), "items": items}
+            "error": state.get("error", ""), "fix": _switch(root) if "still switched off" in state.get("error", "") else "", "checking": bool(_running.get("on")), "items": items}
 
 
 def settle(tracker, message_id: str, job_id: str = "", status: str = "") -> None:

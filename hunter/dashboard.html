@@ -777,7 +777,7 @@ function mailSetup() {
   const file = el("input", {type: "file", accept: ".json,application/json", "aria-label": "Google's client file"});
   file.onchange = async () => {
     try { const j = JSON.parse(await file.files[0].text()), c = j.installed || j.web; if (!c?.client_id) throw 0;
-      if (!j.installed) return toast("That client isn't a Desktop app. Create one with the type Desktop app.", 7000);
+      if (!j.installed && !(c.redirect_uris || []).includes(location.origin + "/")) return toast("That client isn't a Desktop app. Create one with the type Desktop app.", 7000);
       id.value = c.client_id; secret.value = c.client_secret || ""; toast("Read the client from the file.");
     } catch (e) { toast("That isn't Google's client file.", 5000); }
   };
@@ -814,12 +814,12 @@ function mailActions(m) {
 function renderMail() {
   const box = $("mailbox"), q = $("q").value.trim().toLowerCase();
   const note = mailNote || (M.connected || M.error ? M.error : "");
-  const warn = note ? el("div", {class: "next", style: "margin:12px 14px;background:var(--warn-bg);color:var(--warn)"}, note) : null;
+  const warn = note ? el("div", {class: "next", style: "margin:12px 14px;background:var(--warn-bg);color:var(--warn)"}, note, M.fix ? [" ", ext(M.fix, "Open the switch")] : null) : null;
   if (!M.connected) return box.replaceChildren(...[el("div", {class: "gaphead"}, el("b", {}, "Mail")), warn, mailSetup()].filter(Boolean));
   const list = M.items.filter(m => !q || [m.sender, m.subject, m.company, m.label, m.why].join(" ").toLowerCase().includes(q));
   const chip = {interview: "good", offer: "good", assessment: "warn", verify: "warn", rejected: "bad", reply: "info", alert: "info"};
   box.replaceChildren(...[el("div", {class: "gaphead"},
-      el("div", {}, el("b", {}, "Mail"), " ", el("span", {class: "muted"}, "· " + M.address + " · read-only · " + (M.checking ? "checking now…" : M.last_check ? "checked " + M.last_check.replace("T", " ").slice(0, 16) : "not checked yet"))),
+      el("div", {}, el("b", {}, "Mail"), " ", el("span", {class: "muted"}, "· " + (M.address ? M.address + " · " : "") + "read-only · " + (M.checking ? "checking now…" : M.last_check ? "checked " + M.last_check.replace("T", " ").slice(0, 16) : "not checked yet"))),
       el("div", {class: "row", style: "margin:0"}, el("button", {...(M.checking ? {disabled: ""} : {}), onclick: () => loadMail("/api/mail-check")}, M.checking ? "Checking…" : "Check now"),
         el("button", {title: "Give the key back to Google and clear this list. Jobs already added stay.", onclick: () => { if (confirm("Disconnect Gmail and clear this list?")) loadMail("/api/mail-off"); }}, "Disconnect"))),
     warn,

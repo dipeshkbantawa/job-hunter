@@ -133,6 +133,13 @@ class Answer:
         return self.data
 
 
+class Off:
+    ok, status_code, text = False, 403, '{"error": {"details": [{"reason": "SERVICE_DISABLED"}]}}'
+
+    def json(self):
+        return {"error": {"message": "off"}}
+
+
 class Checking(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -147,7 +154,7 @@ class Checking(unittest.TestCase):
                        mock.patch.object(mailbox, "_toast", lambda cfg, *a: self.toasts.append(a))):
             target.start()
             self.addCleanup(target.stop)
-        self.toasts = []
+        self.toasts, self.off = [], False
 
     def tearDown(self):
         self.tracker.db.close()
@@ -157,6 +164,8 @@ class Checking(unittest.TestCase):
         self.assertTrue(url.startswith(mailbox.API))
         self.assertEqual(headers, {"Authorization": "Bearer short"})
         path = url[len(mailbox.API):]
+        if self.off:
+            return Off()
         if path == "profile":
             return Answer({"emailAddress": "alex@example.com"})
         if path == "messages":
@@ -191,6 +200,19 @@ class Checking(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gmail box ticked"):
             self.connect()
         self.assertFalse((self.root / mailbox.FILE).exists())
+
+    def test_sign_in_is_kept_while_the_gmail_api_is_off(self):
+        self.off = True
+        self.assertEqual(self.connect()[1], "")
+        with self.assertRaisesRegex(ValueError, "switched off"):
+            mailbox.check(self.cfg, self.tracker)
+        shown = mailbox.screen(self.root, self.tracker)
+        self.assertTrue(shown["connected"])
+        self.assertTrue(shown["fix"].endswith("gmail.googleapis.com?project=123"))
+        self.off = False
+        mailbox.check(self.cfg, self.tracker)
+        shown = mailbox.screen(self.root, self.tracker)
+        self.assertEqual((shown["address"], shown["error"], shown["fix"]), ("alex@example.com", "", ""))
 
     def test_check(self):
         self.connect()
