@@ -174,7 +174,7 @@ def notify_desktop(title: str, body: str, url: str) -> bool:
     env = dict(os.environ, HUNTER_TOAST_TITLE=title, HUNTER_TOAST_BODY=body[:300], HUNTER_TOAST_URL=url,
                HUNTER_TOAST_APP=TOAST_APP)
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", TOAST_SCRIPT], env=env,
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode or r.stderr.strip():
         print(f"  ! desktop notification failed: {r.stderr.strip()[:300]}", file=sys.stderr)
         return False

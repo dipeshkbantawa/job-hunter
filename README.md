@@ -93,6 +93,7 @@ python -m hunter update-cv --site dubizzle   # just one site
 python -m hunter profile-kit             # page with copy buttons for your profile details
 python -m hunter digest                  # rebuild the HTML page without fetching
 python -m hunter watch                   # new notices on employers' vacancy pages (--test-notify to try it)
+python -m hunter mail                    # check Gmail for replies, job alerts and codes (connect it in the dashboard first)
 python -m hunter dashboard               # live dashboard in your browser (Ctrl+C to stop)
 python -m hunter retag                   # re-check stored ads for visa / foreign-worker signals
 python -m hunter cv tex [--data applications/<id>/cv.yaml]   # ATS-safe LaTeX for Overleaf
@@ -102,6 +103,19 @@ python -m hunter cv import <overleaf.pdf> --job <id>          # check + link the
 During `apply`, at each job:
 - **Enter**: autofill the current page. Click the site's *Apply* button first if the form is on the next page.
 - **a**: mark the job applied after you submitted it. **s**: skip it. **l**: save it for later. **q**: quit.
+
+## Connect Gmail (optional, read-only)
+
+The dashboard's **Mail** tab shows employers' replies, new jobs from your alert emails, and codes or links you need to confirm.
+
+1. Open the **Mail** tab and follow its steps. You create a free Google Cloud project of your own, turn on the Gmail API, set the
+   project to Personal mode and create a **Desktop app** client.
+2. Click **Connect Gmail** and allow it to view your email. The permission is `gmail.readonly`, so Google refuses to send, change or
+   delete anything.
+3. Run `Install-MailTask.ps1` to check every 10 minutes and get Windows notifications. `python -m hunter mail` checks once.
+
+Only mail that looks like job mail is opened. The tracker keeps the sender, subject and one sentence, never the whole email or a code.
+A job's status changes only when you click. **Disconnect** gives the key back to Google and clears the list.
 
 ## Run the search every morning (Task Scheduler)
 

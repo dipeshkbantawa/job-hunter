@@ -13,9 +13,9 @@ from datetime import datetime
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
-from . import __version__, accounts, atscheck, coverletter, cvbuild, myanswers, selfapply
+from . import __version__, accounts, atscheck, coverletter, cvbuild, mailbox, myanswers, selfapply
 from .cvtex import render_tex
 from .links import job_searches, region
 from .matcher import korean_required
@@ -118,7 +118,7 @@ def _data(cfg, tracker):
             "sites": _career_sites(cfg), "sign_in": accounts.SIGN_IN,
             "cv_date": datetime.fromtimestamp(master.stat().st_mtime).date().isoformat() if master else "",
              "searches": job_searches(cfg), "cv_skill_groups": list((_load_master(root).get("skills") or {})),
-            "cv_name": _load_master(root).get("name", ""), "profile_gaps": _profile_gaps(root)}
+            "mail_waiting": mailbox.waiting(tracker), "cv_name": _load_master(root).get("name", ""), "profile_gaps": _profile_gaps(root)}
 
 
 def _career_sites(cfg) -> list:
@@ -331,6 +331,19 @@ def make_handler(cfg, tracker, token):
                 return self._send(403, {"error": "bad host"})
             url = urlparse(self.path)
             q = parse_qs(url.query)
+            if url.path == "/" and q.get("state"):  # Google's answer to Connect Gmail; its state must be the one made here
+                try:
+                    mailbox.finish(root, q["state"][0], (q.get("code") or [""])[0], (q.get("error") or [""])[0])
+                    mailbox.start_check(cfg)
+                    where = "/#mail"
+                except (ValueError, OSError) as ex:  # includes no connection
+                    where = "/#mail-error=" + quote(str(ex)[:300] if isinstance(ex, ValueError) else "Couldn't reach Google. Try again.")
+                self.send_response(302)
+                self.send_header("Location", where)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if url.path == "/api/mail":
+                return self._send(200, mailbox.screen(root, tracker))
             if url.path == "/":
                 return self._send(200, PAGE.read_text(encoding="utf-8").replace("__TOKEN__", token),
                                   "text/html; charset=utf-8")
@@ -383,7 +396,8 @@ def make_handler(cfg, tracker, token):
             path = urlparse(self.path).path
             if path not in ("/api/status", "/api/cv-skill", "/api/add", "/api/tailor", "/api/site-add", "/api/site-remove",
                             "/api/region-add", "/api/region-remove", "/api/cover", "/api/cover-draft",
-                            "/api/apply-start", "/api/apply-do", "/api/my-answers", "/api/account"):
+                            "/api/apply-start", "/api/apply-do", "/api/my-answers", "/api/account",
+                            "/api/mail-connect", "/api/mail-check", "/api/mail-off", "/api/mail-done"):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -428,6 +442,18 @@ def make_handler(cfg, tracker, token):
                          "remember": body.get("remember") if isinstance(body.get("remember"), list) else []} if action in ("fill", "next", "review") else {}
                     now.do(action, **args)
                     return self._send(200, now.snapshot())
+                if path == "/api/mail-connect":
+                    back = f"http://127.0.0.1:{self.server.server_port}/"
+                    return self._send(200, {"url": mailbox.begin(str(body.get("client_id") or ""), str(body.get("client_secret") or ""), back)})
+                if path == "/api/mail-check":
+                    mailbox.start_check(cfg)
+                    return self._send(200, mailbox.screen(root, tracker))
+                if path == "/api/mail-off":
+                    mailbox.disconnect(root, tracker)
+                    return self._send(200, mailbox.screen(root, tracker))
+                if path == "/api/mail-done":
+                    mailbox.settle(tracker, *(str(body.get(k) or "") for k in ("id", "job", "status")))
+                    return self._send(200, mailbox.screen(root, tracker))
                 if path == "/api/account":
                     url = str(body.get("url") or "")
                     if url not in {s["url"] for s in _career_sites(cfg)}:

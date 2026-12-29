@@ -36,6 +36,11 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
   `data/accounts.yaml`, which git ignores.
 - Dashboard: **Apply by hand** for jobs on sites where Self apply doesn't run, and for pasted ads. It has your details,
   answers and files ready to copy, and **I sent it** marks the job applied.
+- Dashboard: **Mail**. Connect Gmail with Google's read-only permission to see employers' replies, matched to your jobs, and codes or
+  links you need to confirm. Jobs from LinkedIn, Seek, Indeed and other alert emails that fit your search go to New matches. Job Hunter
+  suggests a new status and you click it. It opens only mail that looks like job mail, never saves whole emails or codes, and encrypts
+  its Google key for your Windows account.
+- `hunter mail` checks Gmail once, and `Install-MailTask.ps1` runs it every 10 minutes with Windows notifications.
 - `/job-hunter submit <id>`: Claude can click Send on one application at a time, only after showing the final answers
   and files and getting your yes. `hunter apply` and batch runs still never submit.
 - `apply` types the job's cover letter into forms that have a cover letter text box instead of an upload, once you have

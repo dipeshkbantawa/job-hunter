@@ -173,6 +173,7 @@ kbd{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px}
       <tbody id="gaprows"></tbody>
     </table><div class="empty" id="gapempty" hidden>No missing skills for these jobs.</div></div>
   </div>
+  <div class="card" id="mailbox" hidden></div>
 <dialog id="skilldlg"></dialog>
 <dialog id="applydlg" class="wide"></dialog>
 <p class="legend"><b>Rating</b>: your 1–5 evaluation of the job (4.0+ = worth applying). <b>ATS</b>: share of the ad's keywords that are in the CV you'd send (tailored CV if built, else your master CV). <b>Missing skills</b>: the ad's keywords that your CV lacks; the <b>Skill gaps</b> tab totals them across jobs. <b>Match</b>: the quick 0–100 score from <code>hunter search</code>.</p>
@@ -199,6 +200,7 @@ const TABS = [
   ["pipeline","Pipeline", j => PIPE.includes(j.status)],
   ["new","New matches", j => j.status === "new"],
   ["due","Follow-ups due", j => !!j.due],
+  ["mail","Mail", null],
   ["closed","Closed", j => CLOSED.includes(j.status)],
   ["all","All", () => true],
   ["gaps","Skill gaps", null],
@@ -654,6 +656,11 @@ async function load(keep = true) {
   rs.value = cur;
   if (!keep || !D.jobs.some(j => j.id === sel)) sel = null;
   renderKpis(); render();
+  if (tab === "mail" && M) loadMailQuietly();
+}
+async function loadMailQuietly() {
+  const r = await fetch("/api/mail", {cache: "no-store"}).catch(() => null);
+  if (r?.ok) { M = await r.json(); if (tab === "mail") renderMail(); if (M.checking) { clearTimeout(mailTimer); mailTimer = setTimeout(() => loadMail(), 1500); } }
 }
 
 // Each card opens the jobs behind its number (same definitions as Tracker.funnel).
@@ -748,6 +755,86 @@ function renderGaps() {
       .map(j => j.company + " – " + j.title).join(" · ") + (g.jobs.length > 3 ? " …" : "")),
     el("td", {}, D.cv_skill_groups.length ? el("button", {title: "Add " + g.skill + " to your master CV",
       onclick: e => { e.stopPropagation(); openAddSkill(g.skill); }}, "Add to CV") : ""))));
+}
+// Mail tab: job emails found in Gmail (read-only). What senders write is only ever shown as text.
+let M = null, mailTimer = 0, mailNote = "";
+async function loadMail(path, body) {
+  let r, out;
+  try { [r, out] = path ? await postJSON(path, body || {}) : await fetch("/api/mail", {cache: "no-store"}).then(async x => [x, await x.json()]); }
+  catch (e) { return toast("The dashboard isn't answering."); }
+  if (!r.ok) return toast(out.error === "not found" ? "Restart the dashboard to use this." : out.error || "That didn't work: " + r.status, 8000);
+  const was = M?.checking;
+  M = out;
+  clearTimeout(mailTimer);
+  if (M.checking) mailTimer = setTimeout(() => loadMail(), 1500);
+  if (path || (was && !M.checking)) await load();
+  else if (tab === "mail") renderMail();
+}
+const ext = (href, text) => el("a", {href, target: "_blank", rel: "noopener noreferrer"}, text);
+function mailSetup() {
+  const id = el("input", {type: "text", autocomplete: "off", spellcheck: "false", placeholder: "….apps.googleusercontent.com", style: "width:100%"});
+  const secret = el("input", {type: "password", autocomplete: "off", placeholder: "Client secret", style: "width:100%"});
+  const file = el("input", {type: "file", accept: ".json,application/json", "aria-label": "Google's client file"});
+  file.onchange = async () => {
+    try { const j = JSON.parse(await file.files[0].text()), c = j.installed || j.web; if (!c?.client_id) throw 0;
+      if (!j.installed) return toast("That client isn't a Desktop app. Create one with the type Desktop app.", 7000);
+      id.value = c.client_id; secret.value = c.client_secret || ""; toast("Read the client from the file.");
+    } catch (e) { toast("That isn't Google's client file.", 5000); }
+  };
+  const go = el("button", {class: "primary", onclick: async () => {
+    go.disabled = true;
+    const [r, out] = await postJSON("/api/mail-connect", {client_id: id.value, client_secret: secret.value});
+    if (r.ok && /^https:\/\/accounts\.google\.com\//.test(out.url)) { location.href = out.url; return; }
+    go.disabled = false; toast(out.error || "Could not start: " + r.status, 8000);
+  }}, "Connect Gmail");
+  return el("div", {style: "padding:14px;max-width:760px"},
+    el("p", {style: "margin-top:0"}, "Connect Gmail to see employers' replies, new jobs from your alert emails, and codes or links you need to confirm. Job Hunter asks for read-only access: Google blocks it from sending, changing or deleting anything."),
+    el("p", {}, "You set up a free key of your own once. Sign in to Google with the account you apply with."),
+    el("ol", {},
+      el("li", {}, ext("https://console.cloud.google.com/projectcreate", "Create a project"), " called job-hunter."),
+      el("li", {}, ext("https://console.cloud.google.com/apis/library/gmail.googleapis.com", "Open the Gmail API"), ", check that job-hunter is the project at the top, and click Enable."),
+      el("li", {}, ext("https://console.cloud.google.com/auth/overview/personal", "Set the project to Personal mode"), ", which is for apps only you use."),
+      el("li", {}, ext("https://console.cloud.google.com/auth/clients/create", "Create a client"), " with the type Desktop app. Google shows the secret only once, so copy both values here or download the file."),
+      el("li", {}, "Click Connect Gmail and allow it to view your email.")),
+    el("label", {}, "Client ID", id), el("label", {style: "display:block;margin-top:8px"}, "Client secret", secret),
+    el("label", {style: "display:block;margin:8px 0 12px"}, "Or choose the downloaded file ", file), go,
+    el("p", {class: "muted", style: "font-size:12.5px"}, "The key stays on this PC, encrypted for your Windows account. Only emails that look like job mail are opened. Whole emails and codes are never saved."));
+}
+function mailActions(m) {
+  if (m.handled) return el("span", {class: "muted"}, m.kind === "alert" ? "–" : "Done");
+  const done = el("button", {title: "You've dealt with this email", onclick: () => loadMail("/api/mail-done", {id: m.id})}, "Done");
+  if (!m.suggest) return done;
+  const pick = m.jobs.length > 1 ? el("select", {"aria-label": "Which job"}, new Option("Which job?", ""), ...m.jobs.map(j => new Option(j.title, j.id))) : null;
+  return el("div", {class: "row", style: "margin:0"}, pick, el("button", {class: "primary", title: "Change the job's status and mark this email as done", onclick: () => {
+    const job = pick ? pick.value : m.jobs[0].id;
+    if (!job) return toast("Choose which job this email is about.", 4000);
+    loadMail("/api/mail-done", {id: m.id, job, status: m.suggest});
+  }}, "Mark job " + m.suggest), done);
+}
+function renderMail() {
+  const box = $("mailbox"), q = $("q").value.trim().toLowerCase();
+  const note = mailNote || (M.connected || M.error ? M.error : "");
+  const warn = note ? el("div", {class: "next", style: "margin:12px 14px;background:var(--warn-bg);color:var(--warn)"}, note) : null;
+  if (!M.connected) return box.replaceChildren(...[el("div", {class: "gaphead"}, el("b", {}, "Mail")), warn, mailSetup()].filter(Boolean));
+  const list = M.items.filter(m => !q || [m.sender, m.subject, m.company, m.label, m.why].join(" ").toLowerCase().includes(q));
+  const chip = {interview: "good", offer: "good", assessment: "warn", verify: "warn", rejected: "bad", reply: "info", alert: "info"};
+  box.replaceChildren(...[el("div", {class: "gaphead"},
+      el("div", {}, el("b", {}, "Mail"), " ", el("span", {class: "muted"}, "· " + M.address + " · read-only · " + (M.checking ? "checking now…" : M.last_check ? "checked " + M.last_check.replace("T", " ").slice(0, 16) : "not checked yet"))),
+      el("div", {class: "row", style: "margin:0"}, el("button", {...(M.checking ? {disabled: ""} : {}), onclick: () => loadMail("/api/mail-check")}, M.checking ? "Checking…" : "Check now"),
+        el("button", {title: "Give the key back to Google and clear this list. Jobs already added stay.", onclick: () => { if (confirm("Disconnect Gmail and clear this list?")) loadMail("/api/mail-off"); }}, "Disconnect"))),
+    warn,
+    el("div", {class: "tablebox"}, el("table", {class: "gaps"},
+      el("thead", {}, el("tr", {}, ...["Date", "From", "Email", "Job", ""].map(h => el("th", {}, h)))),
+      el("tbody", {}, ...list.map(m => el("tr", {style: "cursor:default" + (m.handled ? ";opacity:.7" : "")},
+        el("td", {style: "white-space:nowrap;font-weight:400"}, m.date.slice(0, 10)),
+        el("td", {}, el("div", {}, m.company), el("div", {class: "sub"}, m.sender)),
+        el("td", {}, el("div", {}, el("span", {class: "chip " + (chip[m.kind] || "")}, m.label), " ", ext(m.link, m.subject || "(no subject)")),
+          m.why ? el("div", {class: "sub"}, m.kind === "alert" ? m.why : "“" + m.why + "”") : null,
+          m.kind === "verify" && !m.handled ? el("div", {class: "sub"}, "Open the email to use the code or link. Codes run out quickly.") : null,
+          m.warn ? el("div", {class: "sub", style: "color:var(--bad)"}, m.warn) : null),
+        el("td", {}, ...(m.jobs.length ? m.jobs.slice(0, 3).map(j => el("div", {}, el("a", {href: "#", onclick: e => { e.preventDefault(); tab = "all"; kpi = null; $("q").value = ""; sel = j.id; renderKpis(); render(); }}, j.title), " ", statusChip(j.status))) : [el("span", {class: "muted"}, "–")])),
+        el("td", {}, mailActions(m))))))),
+    list.length ? null : el("div", {class: "empty"}, M.checking ? "Looking through your job mail. The first check can take a minute." : "No job emails found.")].filter(Boolean));
 }
 function siteMatches() {
   const q = $("q").value.trim().toLowerCase(), reg = $("region").value;
@@ -967,17 +1054,20 @@ function openAddSkill(term) {
 function render() {
   $("tabs").replaceChildren(...TABS.map(([id, label, test]) =>
     el("button", {class: "tab" + (id === tab ? " on" : ""), onclick: () => { tab = id; kpi = null; sel = null; renderKpis(); render(); }},
-      label, el("span", {class: "n"}, test ? D.jobs.filter(test).length : id === "sites" ? D.sites.length : gaps().length))));
-  const isGaps = tab === "gaps", isSites = tab === "sites", isPanel = isGaps || isSites;
+      label, el("span", {class: "n"}, test ? D.jobs.filter(test).length : id === "mail" ? D.mail_waiting ?? 0 : id === "sites" ? D.sites.length : gaps().length))));
+  const isGaps = tab === "gaps", isSites = tab === "sites", isMail = tab === "mail", isPanel = isGaps || isSites || isMail;
   document.querySelector(".main").hidden = isPanel;
   $("gapsbox").hidden = !isGaps;
   $("sitesbox").hidden = !isSites;
+  $("mailbox").hidden = !isMail;
+  $("region").hidden = $("visa").parentElement.hidden = isMail;
   $("sort").hidden = isPanel;
-  $("q").placeholder = isGaps ? "Search skills…" : isSites ? "Search sites…" : "Search title, company, location, notes, missing skills…";
+  $("q").placeholder = isGaps ? "Search skills…" : isSites ? "Search sites…" : isMail ? "Search emails…" : "Search title, company, location, notes, missing skills…";
   $("kpifilter").replaceChildren(kpi && !isPanel ? el("span", {class: "filterchip"}, "Showing: " + kpi.label,
     el("button", {title: "Clear", onclick: () => { kpi = null; renderKpis(); render(); }}, "\u2715")) : "");
   if (isGaps) return renderGaps();
   if (isSites) return renderSites();
+  if (isMail) return M ? renderMail() : loadMail();
   $("sort").value = [...$("sort").options].some(o => o.value === jobSort.key) ? jobSort.key : "priority";
   markHead("jobhead", jobSort);
   const list = filtered();
@@ -1121,7 +1211,7 @@ $("reload").onclick = () => load().then(() => toast("Reloaded"));
 document.addEventListener("keydown", e => {
   if ($("applydlg").open) return;
   if (e.target.matches("input,select,textarea")) { if (e.key === "Escape") e.target.blur(); return; }
-  if (tab === "gaps" && e.key !== "/" && e.key !== "r") return;
+  if (["gaps", "sites", "mail"].includes(tab) && e.key !== "/" && e.key !== "r") return;
   const ids = filtered().map(j => j.id), i = ids.indexOf(sel);
   if (e.key === "/") { e.preventDefault(); $("q").focus(); }
   else if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); if (ids.length) select(ids[Math.min(i + 1, ids.length - 1)]); }
@@ -1130,6 +1220,11 @@ document.addEventListener("keydown", e => {
   else if (e.key === "o" && sel) { const j = D.jobs.find(x => x.id === sel); window.open(j.url, "_blank", "noopener"); }
   else if (e.key === "Escape") { sel = null; render(); }
 });
+if (location.hash.startsWith("#mail")) {  // back from Google's sign-in
+  tab = "mail";
+  mailNote = decodeURIComponent((location.hash.split("mail-error=")[1] || ""));
+  history.replaceState(null, "", "/");
+}
 load(false);
 pollApply();
 </script>

@@ -14,6 +14,7 @@
     python -m hunter followups         # who to nudge today
     python -m hunter dashboard         # live tracker dashboard in your browser
     python -m hunter watch             # notify me about new notices on employers' vacancy pages
+    python -m hunter mail              # check Gmail (read-only) for replies, job alerts and codes
 Evaluation, tailored CVs, cover letters and messages: open Claude Code here and use /job-hunter.
 """
 import argparse
@@ -154,6 +155,18 @@ def cmd_watch(cfg, tracker, args):
         print("Test notification sent.")
         return
     watch.run(cfg, notify=not args.no_notify)
+
+
+def cmd_mail(cfg, tracker, args):
+    from . import mailbox
+    try:
+        if args.quiet and not mailbox.load(cfg["_root"]).get("keys"):
+            return  # the scheduled check has nothing to do until Gmail is connected
+        found = mailbox.check(cfg, tracker, notify=not args.no_notify)
+    except (ValueError, OSError) as ex:
+        raise SystemExit(str(ex))
+    print(f"{found['emails']} new email(s) about applications, {found['jobs']} new job(s) from alerts. "
+          "See them on the dashboard's Mail tab.")
 
 
 def cmd_digest(cfg, tracker, args):
@@ -694,6 +707,11 @@ def main():
     p.add_argument("--no-notify", action="store_true", help="print new notices without sending a notification")
     p.add_argument("--test-notify", action="store_true", help="send a test notification and stop")
     p.set_defaults(fn=cmd_watch)
+
+    p = sub.add_parser("mail", help="check Gmail (read-only) for employers' replies, job alerts and codes; connect it in the dashboard")
+    p.add_argument("--no-notify", action="store_true", help="check without sending a notification")
+    p.add_argument("--quiet", action="store_true", help="for the scheduled check: do nothing while Gmail isn't connected")
+    p.set_defaults(fn=cmd_mail)
 
     p = sub.add_parser("digest", help="rebuild data/digest.html from the tracker (no fetching)")
     p.add_argument("--no-open", action="store_true")
