@@ -159,6 +159,12 @@ def cmd_watch(cfg, tracker, args):
 
 def cmd_mail(cfg, tracker, args):
     from . import assessments, mailbox
+    if args.list:
+        found = mailbox.screen(cfg["_root"], tracker)
+        for i in (i for i in found["items"] if not i["handled"]):
+            print(f"{i['date'][:10]}  {i['label']}: {i['company']} | {i['subject']}" + (f" | {i['why']}" if i["why"] else "") + (f" | {i['warn']}" if i["warn"] else "")
+                  + "".join(f"\n            {j['id'][:8]} {j['title']} ({j['status']}" + (f", suggested: {i['suggest']})" if i["suggest"] else ")") for j in i["jobs"]))
+        return print(found["error"] or f"Last checked: {found['last_check'].replace('T', ' ') or 'never'}")
     try:
         if not args.no_notify:
             assessments.remind(cfg, tracker)  # first, so it works without a connection too
@@ -732,6 +738,7 @@ def main():
     p = sub.add_parser("mail", help="check Gmail (read-only) for employers' replies, job alerts and codes; connect it in the dashboard")
     p.add_argument("--no-notify", action="store_true", help="check without sending a notification")
     p.add_argument("--quiet", action="store_true", help="for the scheduled check: do nothing while Gmail isn't connected")
+    p.add_argument("--list", action="store_true", help="show the emails that still need you, without checking for new ones")
     p.add_argument("--again", action="store_true", help="read and sort the last 90 days again; jobs from alerts you haven't touched are found afresh")
     p.set_defaults(fn=cmd_mail)
 

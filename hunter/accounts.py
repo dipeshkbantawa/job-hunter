@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from . import files
+
 FILE = Path("data") / "accounts.yaml"
 SIGN_IN = ("Password", "Google", "LinkedIn", "Apple", "Emailed code")
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
@@ -45,7 +47,7 @@ def by_hand(url: str) -> str:
 
 def load(root: Path) -> dict:
     path = Path(root) / FILE
-    return (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None) or {}
+    return (yaml.safe_load(files.read_text(path)) if path.exists() else None) or {}
 
 
 def save(root: Path, url: str, body: dict) -> dict:
@@ -72,7 +74,7 @@ def save(root: Path, url: str, body: dict) -> dict:
     tmp = path.with_suffix(".tmp")
     tmp.write_text("# Your accounts on job sites. Edit them in the dashboard: Career sites. Never put passwords here.\n"
                    + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    tmp.replace(path)
+    files.replace(tmp, path)
     return data.get(url, {})
 
 

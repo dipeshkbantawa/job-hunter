@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from . import files
+
 FILE = Path("data") / "apply-answers.yaml"
 DECLINE = r"prefer not|decline|(don.?t|do not) (wish|want)|rather not|choose not|not to (say|disclose|answer|identify|specify|self)"
 NO_SAY = ("Prefer not to say", DECLINE)
@@ -110,7 +112,7 @@ def _countries(text: str) -> set:
 
 def load(root: Path) -> dict:
     path = root / FILE
-    data = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None) or {}
+    data = (yaml.safe_load(files.read_text(path)) if path.exists() else None) or {}
     word = lambda v: {True: "Yes", False: "No"}.get(v, str(v))  # a hand-written Yes is a boolean in YAML
     return {"answers": {k: word(v) for k, v in (data.get("answers") or {}).items()}, "work_countries": data.get("work_countries") or [], "accept_privacy": data.get("accept_privacy") is True,
             "refuse_optional": data.get("refuse_optional") is True,
@@ -123,7 +125,7 @@ def _write(root: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text("# Your standard answers for application forms. Edit them in the dashboard: My answers.\n"
                    + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    tmp.replace(path)
+    files.replace(tmp, path)
 
 
 def save(root: Path, body: dict) -> dict:

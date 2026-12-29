@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from . import files
 from .accounts import banned
 from .links import region as region_info
 
@@ -25,7 +26,7 @@ def _path(root: Path) -> Path:
 
 def load(root: Path) -> dict:
     path = _path(root)
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None
+    data = yaml.safe_load(files.read_text(path)) if path.exists() else None
     data = data or {}
     return {k: list(data.get(k) or []) for k in ("added", "removed", "regions_added", "regions_removed")}
 

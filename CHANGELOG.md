@@ -4,6 +4,13 @@ Versions follow `MAJOR.MINOR.PATCH`: a new feature bumps MINOR, a fix bumps PATC
 `hunter/__init__.py` (`python -m hunter --version`). Each release is tagged `vX.Y.Z` in git.
 
 ## [Unreleased]
+### Added
+- `/job-hunter mail` and `/job-hunter assessments` in Claude Code. `hunter mail --list` shows the emails that still need you.
+- `tests/run_all.py` runs every test in about a minute.
+
+### Fixed
+- **Remember for next time**, My answers, your site accounts and the Gmail sign-in are saved even when Windows locks the file for a moment. Before,
+  the answer could be lost.
 
 ## [0.7.0] - 2026-12-29
 ### Added

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from . import atscheck
+from . import atscheck, files
 
 CSS = """
 @page { size: A4; margin: 11mm 13mm 11mm 13mm; }
@@ -213,7 +213,7 @@ def add_skill(path: Path, group: str, skill: str, backup_dir: Path = None) -> bo
         (Path(backup_dir) / f"{path.stem}_{stamp}{path.suffix}").write_bytes(raw.encode("utf-8"))
     temp = path.with_name(path.name + ".tmp")
     temp.write_bytes(text.encode("utf-8"))
-    os.replace(temp, path)
+    files.replace(temp, path)
     return True
 
 

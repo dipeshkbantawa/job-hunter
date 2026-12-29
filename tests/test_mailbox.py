@@ -267,6 +267,24 @@ class Checking(unittest.TestCase):
         shown = mailbox.screen(self.root, self.tracker)
         self.assertEqual((shown["address"], shown["error"], shown["fix"]), ("alex@example.com", "", ""))
 
+    def test_a_locked_file_never_loses_the_sign_in(self):
+        self.connect()
+        real, tries = mailbox.Path.read_text, []
+
+        def locked(path, *a, **k):
+            tries.append(path)
+            if len(tries) < (3 if self.brief else 99):
+                raise PermissionError(13, "in use")
+            return real(path, *a, **k)
+        with mock.patch.object(mailbox.files.time, "sleep"), mock.patch.object(mailbox.Path, "read_text", locked):
+            self.brief = True
+            mailbox._save(self.root, error="x")
+            tries.clear()
+            self.brief = False
+            with self.assertRaises(PermissionError):
+                mailbox._save(self.root, error="y")
+        self.assertEqual(mailbox._keys(self.root)["refresh_token"], "LASTING")
+
     def test_start_over(self):
         self.connect()
         self.mail = {"3": raw("LinkedIn <jobalerts-noreply@linkedin.com>", "New jobs", LINKEDIN, i="3"),

@@ -43,3 +43,6 @@ agent) do the judgment work through the modes in `modes/`, routed by the `/job-h
   `hunter/__init__.py` (new feature: MINOR, fix: PATCH), move the notes under the new version, commit, and tag
   `vX.Y.Z`.
 - Push to GitHub only when the candidate asks.
+- Releasing (also for the `/release` skill): run `python tests/run_all.py`, start the dashboard once on a spare port
+  (`python -m hunter dashboard --no-open --port 8790`), check commits and notes for the candidate's details, employers and the companies they
+  applied to, then show the release notes and issue texts and get one yes before publishing.

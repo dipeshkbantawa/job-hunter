@@ -72,6 +72,8 @@ python -m hunter cv build                # -> output\<Name>_<Role>_CV.pdf, set i
 /job-hunter batch                # shortlist this week's jobs, draft answers, prefill the forms
 /job-hunter followup             # draft today's follow-ups
 /job-hunter interview 62f55eab   # interview prep + mock interview
+/job-hunter mail                 # employers' replies and what to do about them
+/job-hunter assessments          # AI interviews and tests: what is due, with practice
 /job-hunter patterns             # what's working, what to change
 ```
 

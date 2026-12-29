@@ -25,7 +25,7 @@ from urllib.parse import urlencode, urlparse
 
 import requests
 
-from . import assessments, matcher
+from . import assessments, files, matcher
 from .sources import Job
 from .tracker import ACTIVE, STATUSES, Tracker
 
@@ -125,8 +125,8 @@ def _crypt(data: bytes, lock: bool) -> bytes:
 def load(root: Path) -> dict:
     path = Path(root) / FILE
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(files.read_text(path))
+    except (FileNotFoundError, ValueError):  # a locked file isn't an empty one: saving over it would lose the sign-in
         return {}
 
 
@@ -139,7 +139,7 @@ def _save(root: Path, **changes) -> dict:
         tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         if os.name != "nt":
             tmp.chmod(0o600)
-        tmp.replace(path)
+        files.replace(tmp, path)
         return data
 
 

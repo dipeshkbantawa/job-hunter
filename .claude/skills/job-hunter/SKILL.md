@@ -1,6 +1,6 @@
 ---
 name: job-hunter
-description: Job-search assistant for this workspace. Evaluates a job (URL, pasted JD or tracker id) against the candidate's CV and profile, tailors an ATS-safe CV and cover letter, drafts application answers and outreach, plans follow-ups and interview prep, runs the daily scan. Use when the user pastes a job link or description, or types /job-hunter with a mode.
+description: Job-search assistant for this workspace. Evaluates a job (URL, pasted JD or tracker id) against the candidate's CV and profile, tailors an ATS-safe CV and cover letter, drafts application answers and outreach, plans follow-ups and interview prep, reads job mail, tracks AI interviews and tests, runs the daily scan. Use when the user pastes a job link or description, or types /job-hunter with a mode.
 ---
 
 # /job-hunter router
@@ -22,11 +22,14 @@ Run Python as `.venv\Scripts\python.exe -m hunter <command>` from the repo root.
 | `contact <id>` / "who should I message" | `modes/contact.md` |
 | `followup` | `modes/followup.md` |
 | `interview <id>` | `modes/interview.md` |
+| `mail` / "any replies?" | `modes/mail.md` |
+| `assessments` / "what tests are due?" / "I finished the AI interview" | `modes/assessments.md` |
 | `scan` / "what's new today" | `modes/scan.md` |
 | `batch` / "prefill this week's best jobs" | `modes/batch.md` |
 | `compare <id> <id> ...` | `modes/compare.md` |
 | `patterns` / `stats` / "why am I not getting replies" | `modes/patterns.md` |
 | `cv` / "update my CV" / "I finished a certification" | `modes/cv-update.md` |
+| "release a new version" / "update the GitHub issues" | The `/release` skill if it's installed; otherwise "Version control" in `CLAUDE.md` |
 | no argument | Show this table in plain words and ask which one |
 
 Read only the mode file you need, plus `profile.md` and `cv.yaml` when the mode says so.

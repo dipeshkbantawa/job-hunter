@@ -585,7 +585,8 @@ class Forms(unittest.TestCase):
         self.assertEqual((value("Gender"), value("How did you hear"), value("I agree")), ("Male", "Job board", "yes"))
         self.assertEqual((value("Referrer name"), value("Account password")), ("", ""))
         ref = self.field(s, "Referrer name")
-        self.do("fill", values={ref["id"]: "Sam"}, remember=[ref["id"], self.field(s, "Account password")["id"]])
+        s = self.do("fill", values={ref["id"]: "Sam"}, remember=[ref["id"], self.field(s, "Account password")["id"]])
+        self.assertEqual((s["message"], value("Referrer name")), ("Answers are in the form.", "Sam"))
         self.assertEqual(myanswers.load(self.root)["remembered"], {"referrer name": "Sam"})
         self.assertEqual(self.sent, [])
 
